@@ -1,0 +1,13 @@
+node_modules/
+package-lock.json
+.sign/
+TVWeb.wgt
+app/service/update-host.txt
+reports/
+# made by lists.js and build.js; the lists have licences of their own
+src/domains.txt
+app/service/main.js
+app/service/transform.js
+app/service/version.txt
+# pictures of other people's sites, only for the own TV; without them the start page shows the sites' icons
+app/sites/

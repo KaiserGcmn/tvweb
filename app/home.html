@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>TV Web</title>
+<style>
+  /* The start screen, laid out like the one of the TV's own browser. The bar above it is src/bar.js. Chromium 56: no grid, no gap. */
+  html, body { margin: 0; background: #f3f7fa; color: #14202a; font: 27px/1.3 sans-serif; }
+  body::-webkit-scrollbar { display: none; }
+  .fo { cursor: default; }
+  #page { padding: 140px 130px 90px; min-height: 850px; }
+  #tabs { display: flex; padding: 20px 0 8px; }
+  #tabs div { flex: 1; margin: 6px 0; padding: 12px 0; text-align: center; color: #6b757d; font-size: 28px; border-left: 2px solid #d5dde2; }
+  #tabs div:first-child { border-left-color: transparent; }
+  #tabs .now { color: #14202a; font-size: 32px; padding: 9px 0; }
+  /* what the frame is on: filled, so that it can be told from across the room */
+  html:not(.tvb-ms) #tabs .on, html:not(.tvb-ms) #set .left .on, html:not(.tvb-ms) .radio.on, html:not(.tvb-ms) .line.on, html:not(.tvb-ms) .key.on { background: #0878b4; color: #fff; box-shadow: 0 0 0 5px #0878b4; }
+  /* under a mouse: only a light mark */
+  .tvb-ms #tabs .on, .tvb-ms #set .left .on, .tvb-ms .radio.on, .tvb-ms .line.on, .tvb-ms .key.on { background: #e1eff7; }
+  .tvb-ms .card.on { box-shadow: 0 0 0 3px #a9cfe2, 0 1px 6px rgba(20, 40, 60, .2); }
+  html:not(.tvb-ms) #tabs .on, html:not(.tvb-ms) #tabs .on + div { border-color: transparent; }
+  .grid { display: flex; flex-wrap: wrap; margin: 26px -16px 0; }
+  .card { width: 306px; margin: 0 13px 28px; background: #fff; box-shadow: 0 1px 6px rgba(20, 40, 60, .2); }
+  html:not(.tvb-ms) .card.on { position: relative; z-index: 1; background: #0878b4; color: #fff; box-shadow: 0 0 0 7px #0878b4, 0 8px 26px rgba(20, 40, 60, .45); transform: scale(1.05); }
+  .pic { height: 176px; background: #e8eef2 top center / cover no-repeat; }
+  .pic.icon { background-size: 84px 84px; background-position: center; }
+  .pic span { display: block; line-height: 176px; text-align: center; font-size: 64px; color: #8d99a1; }
+  .label { display: flex; align-items: center; height: 58px; padding: 0 18px; font-size: 25px; }
+  .label i { flex: none; width: 26px; height: 26px; margin-right: 14px; background: center / contain no-repeat; }
+  .label i:not([style]) { display: none; }
+  .label b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  h1 { margin: 34px 0 10px; font-size: 38px; font-weight: 500; }
+  .none { margin-top: 90px; text-align: center; color: #6b757d; }
+  .day { margin: 28px 0 10px; color: #6b757d; font-size: 25px; }
+  .line { display: flex; align-items: center; height: 76px; margin-bottom: 8px; padding: 0 28px; background: #fff; box-shadow: 0 1px 4px rgba(20, 40, 60, .15); }
+  .line u { width: 120px; color: #6b757d; text-decoration: none; }
+  .line b { flex: 1; min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .line s { margin-left: 30px; color: #1b7fa3; text-decoration: none; font-size: 24px; }
+  html:not(.tvb-ms) .line.on u, html:not(.tvb-ms) .line.on s { color: #fff; }
+  .key { display: inline-block; margin: 14px 0 6px; padding: 13px 40px; border: 2px solid #7d8a93; background: #fff; }
+  html:not(.tvb-ms) .key.on { border-color: #0878b4; }
+  #set { display: flex; padding-top: 30px; }
+  #set .left { width: 380px; }
+  #set .left div { padding: 16px 24px; margin-bottom: 8px; color: #4c5860; font-size: 29px; }
+  #set .left .now { color: #14202a; font-weight: 500; }
+  #set .right { flex: 1; padding-left: 50px; border-left: 2px solid #d5dde2; }
+  #set h2 { margin: 0 0 4px; font-size: 30px; font-weight: 500; }
+  #set p { margin: 0 0 8px; color: #6b757d; font-size: 24px; }
+  #set .item { margin-bottom: 30px; }
+  .radio { display: inline-block; margin: 4px 16px 0 0; padding: 9px 22px 9px 14px; }
+  .radio i { display: inline-block; width: 18px; height: 18px; margin-right: 14px; border: 3px solid #7d8a93; border-radius: 50%; vertical-align: -3px; }
+  .radio.yes i { background: #14202a; border-color: #14202a; box-shadow: 0 0 0 3px #f3f7fa inset; }
+  html:not(.tvb-ms) .radio.on i { border-color: #fff; }
+  html:not(.tvb-ms) .radio.yes.on i { background: #fff; box-shadow: 0 0 0 3px #0878b4 inset; }
+  #new { margin-top: 14px; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; line-height: 64px; padding: 0 130px; background: #f3f7fa; color: #6b757d; font-size: 23px; }
+  #note { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; background: rgba(10, 20, 28, .55); display: none; }
+  #note div { position: absolute; left: 50%; top: 400px; width: 860px; margin-left: -470px; padding: 44px 40px 34px; background: #0e1d29; color: #fff; text-align: center; font-size: 29px; }
+  #note b { display: inline-block; margin-top: 30px; padding: 12px 70px; background: #fff; color: #14202a; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="page"></div>
+<div id="hint"></div>
+<div id="note"><div><span></span><br><b>OK</b></div></div>
+<script>
+(function () {
+  var KEY = { ENTER: 13, BACK: 10009 }, $ = function (i) { return document.getElementById(i); }, page = $('page');
+  var where = '', recent = [], past = [], marks = [], open = { tabs: [], cur: 0 }, update = '', noted = null, section = 0, info = null;
+  var NAMES = { '': __T('Featured'), visited: __T('Most visited'), bookmarks: __T('Bookmarks'), tabs: __T('Open Tabs'), history: __T('History'), settings: __T('Settings') };
+  var FEATURED = [ // each opens well in the TV's engine; pictures in sites/
+    { id: 'google', u: 'https://www.google.com/', t: 'Google' },
+    { id: 'tabii', u: 'https://www.tabii.com/tr', t: 'tabii' },
+    { id: 'puhu', u: 'https://puhutv.com/', t: 'puhutv' },
+    { id: 'atv', u: 'https://www.atv.com.tr/', t: 'atv' },
+    { id: 'show', u: 'https://www.showtv.com.tr/', t: 'Show TV' },
+    { id: 'kanald', u: 'https://www.kanald.com.tr/', t: 'Kanal D' },
+    { id: 'sinemalar', u: 'https://www.sinemalar.com/', t: 'Sinemalar' },
+    { id: 'trt', u: 'https://www.trthaber.com/', t: 'TRT Haber' },
+    { id: 'ntv', u: 'https://www.ntv.com.tr/', t: 'NTV' },
+    { id: 'wikipedia', u: 'https://tr.wikipedia.org/', t: 'Vikipedi' }
+  ];
+
+  function get(p, f) { var x = new XMLHttpRequest(); x.open('GET', p); x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (f) f(r); }; x.onerror = function () { if (f) f(null); }; x.send(); }
+  function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function can(e, go, hold) { e.classList.add('fo'); e.__go = go; if (hold) e.__hold = hold; return e; }
+  function choose(e) { if (window.__tvb && __tvb.choose) __tvb.choose(e); }
+  function note(t, then) { $('note').querySelector('span').textContent = t; $('note').style.display = 'block'; noted = then || function () {}; }
+  function css(u) { return 'url("' + u.replace(/["\\\n]/g, encodeURIComponent) + '")'; }
+
+  // the first picture of a list that loads and is large enough
+  function first(list, f) { var p = list.shift(), i; if (!p) return; i = new Image(); i.onload = function () { if (i.naturalWidth < p[1]) first(list, f); else f(p[0], p[1] < 100); }; i.onerror = function () { first(list, f); }; i.src = p[0]; }
+  function icons(o) { var l = o.icon ? [[o.icon, 16]] : [], r = recent.filter(function (x) { return x.icon && host(x.u) === host(o.u); })[0]; if (r) l.push([r.icon, 16]); if (/^https?:\/\/(?!127\.)/.test(o.u)) try { l.push([new URL('/apple-touch-icon.png', o.u).href, 16], [new URL('/favicon.ico', o.u).href, 16]); } catch (e) {} return l; }
+  function card(o, go, hold) {
+    var c = el('div', 'card'), p = el('div', 'pic'), l = el('div', 'label'), i = el('i'), t = o.t || host(o.u), s = el('span', '', t.charAt(0).toUpperCase()), r = recent.filter(function (x) { return x.pic && (x.u === o.u || o.site && host(x.u) === host(o.u)); })[0], f = FEATURED.filter(function (x) { return host(x.u) === host(o.u); })[0];
+    p.appendChild(s); l.appendChild(i); l.appendChild(el('b', '', t)); c.appendChild(p); c.appendChild(l);
+    first((f && (o.site || f.u === o.u) ? [['/sites/' + f.id + '.jpg', 100]] : []).concat(r ? [[r.pic, 120]] : f ? [['/sites/' + f.id + '.jpg', 100]] : []).concat(icons(o)), function (u, small) { p.style.backgroundImage = css(u); if (small) p.classList.add('icon'); s.textContent = ''; s.style.display = 'none'; });
+    first(icons(o), function (u) { i.style.backgroundImage = css(u); }); return can(c, go || function () { __tvb.go(o.u); }, hold);
+  }
+  function hint(t) { $('hint').textContent = t || ''; }
+
+  function draw(keep) {
+    var i = keep && [].indexOf.call(page.querySelectorAll('.fo'), page.querySelector('.fo.on')); page.innerHTML = ''; hint('');
+    if (window.__tvb && __tvb.title) __tvb.title(NAMES[where]);
+    if (where === 'settings') settings(); else {
+      var t = el('div'); t.id = 'tabs'; ['', 'visited', 'bookmarks', 'tabs'].forEach(function (n) { var d = can(el('div', n === where ? 'now' : '', NAMES[n]), function () { go(n, true); }); d.setAttribute('data-n', n); t.appendChild(d); }); page.appendChild(t);
+      if (where === 'history') story(); else grid();
+      if (update && !where) { var b = can(el('div', 'key', __T('Version ') + update + __T(' is ready. Update now')), install); b.id = 'new'; page.appendChild(b); }
+    }
+    if (keep) { var l = page.querySelectorAll('.fo'); if (i >= 0) choose(l[Math.min(i, l.length - 1)]); }
+  }
+  function grid() {
+    var g = el('div', 'grid'), l = [], none = '';
+    if (!where) l = FEATURED.map(function (o) { return card({ u: o.u, t: o.t, site: true }); });
+    else if (where === 'visited') { l = most().map(function (o) { return card(o); }); none = __T('The sites you open most will be here.'); }
+    else if (where === 'bookmarks') { l = marks.map(function (o) { return card(o, null, function () { get('/marks?remove=' + encodeURIComponent(o.u), function (r) { marks = r || []; draw(true); }); }); }); none = __T('No bookmarks yet. Open a site and press the star in the bar.'); if (l.length) hint(__T('Hold OK to remove a bookmark')); }
+    else { l = open.tabs.map(function (o, i) { var c = card(o, function () { if (i === open.cur) go('', true); else __tvsay({ tab: 'go', i: i }); }, function () { __tvsay({ tab: 'close', i: i }); }); return c; }); hint(__T('Hold OK to close a tab')); }
+    l.forEach(function (c) { g.appendChild(c); }); page.appendChild(l.length ? g : el('div', 'none', none));
+  }
+  function most() {
+    var n = {}, l = []; past.forEach(function (o) { var h = host(o.u); if (!h) return; if (!n[h]) { n[h] = { u: o.u.replace(/^(https?:\/\/[^\/]+).*/, '$1/'), t: h, site: true, n: 0 }; l.push(n[h]); } n[h].n++; });
+    return l.sort(function (a, b) { return b.n - a.n; }).slice(0, 10);
+  }
+  function two(n) { return ('0' + n).slice(-2); }
+  function story() {
+    page.appendChild(el('h1', '', __T('History'))); if (!past.length) { page.appendChild(el('div', 'none', __T('Nothing here yet.'))); return; }
+    page.appendChild(can(el('div', 'key', __T('Clear history')), function () { get('/history?clear=1', function () { past = []; recent = []; draw(); choose(page.querySelector('.fo')); }); })); hint(__T('Hold OK to remove a line'));
+    var day = '', now = new Date().toDateString(), y = new Date(Date.now() - 864e5).toDateString();
+    past.slice(0, 150).forEach(function (o) {
+      var d = new Date(o.d), s = d.toDateString(), l = el('div', 'line'); if (s !== day) { day = s; page.appendChild(el('div', 'day', s === now ? __T('Today') : s === y ? __T('Yesterday') : two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear())); }
+      l.appendChild(el('u', '', two(d.getHours()) + ':' + two(d.getMinutes()))); l.appendChild(el('b', '', o.t)); l.appendChild(el('s', '', host(o.u)));
+      page.appendChild(can(l, function () { __tvb.go(o.u); }, function () { get('/history?remove=' + o.d, function (r) { past = r || []; draw(true); }); }));
+    });
+  }
+
+  // ---- settings: the parts at the left, what they hold at the right
+  var USE = [[true, __T('Use')], [false, __T('Do not use')]];
+  var PARTS = [
+    [__T('General'), [
+      ['Language \u00b7 Dil', '', 'lang', [['en', 'English'], ['tr', 'T\u00fcrk\u00e7e']]],
+      [__T('Size of pages'), __T('For every site that has no size of its own. The \u2212 and + in the bar are for the open site.'), 'size', [[100, '100%'], [125, '125%'], [150, '150%'], [175, '175%'], [200, '200%']]],
+      [__T('Hide tabs and toolbar automatically'), __T('They go away while you read down a page. To see them, move the pointer to the top of the screen or hold OK.'), 'hide', USE],
+      [__T('Google results as a large list'), __T('Can be used with the arrows of the remote control.'), 'results', USE],
+      [__T('Remote control'), __T('On sites the arrow keys move a pointer. In the bar, the menus and on this page a frame goes from item to item, or the pointer is used there too.'), 'remote', [['frame', __T('Frame in menus, pointer on sites')], ['pointer', __T('Pointer everywhere')]]],
+      [__T('Speed of the pointer'), '', 'cursor', [['slow', __T('Slow')], ['normal', __T('Normal')], ['fast', __T('Fast')]]],
+      [__T('Page fixes'), __T('Repairs the layout of sites that are made for newer browsers.'), 'fixes', USE]]],
+    [__T('Privacy & Security'), [
+      [__T('Ad and pop-up blocker'), __T('The shield in the bar switches it for the open site only.'), 'ads', USE],
+      [__T('Last pages on the TV\u2019s home screen'), __T('Pictures above the icon of TV Web. Pages of secret tabs are never among them. A change can take ten minutes.'), 'tiles', USE],
+      [__T('Clear history'), __T('Opened pages and most visited sites. Bookmarks stay.'), function () { get('/history?clear=1', function () { past = []; recent = []; note(__T('The history is empty now.')); }); }, __T('Clear history')],
+      [__T('Clear cookies and stored pages'), __T('Signs you out of all sites.'), function () { get('/settings?clear=cookies', function () { note(__T('Cookies and stored pages are gone.')); }); }, __T('Clear cookies')]]],
+    [__T('About'), [
+      ['TV Web', '', null],
+      [__T('Update'), __T('Asks the computer in your home network for a newer version.'), function () { get('/update', function (r) { if (r && r.version) { update = r.version; install(); } else note(__T('No newer version was found.')); }); }, __T('Look for an update')]]]
+  ];
+  function settings() {
+    var s = el('div'), left = el('div', 'left'), right = el('div', 'right'); s.id = 'set'; left.setAttribute('data-zone', 'left'); right.setAttribute('data-zone', 'right');
+    PARTS.forEach(function (p, i) { var d = can(el('div', i === section ? 'now' : '', p[0]), function () { pick(i); }); d.__on = function () { pick(i); }; left.appendChild(d); });
+    function pick(i) { if (i === section && right.firstChild) return; section = i; [].forEach.call(left.children, function (d, n) { d.classList.toggle('now', n === i); }); fill(); }
+    function fill() {
+      right.innerHTML = ''; if (!info) return;
+      PARTS[section][1].forEach(function (o) {
+        var b = el('div', 'item'); b.appendChild(el('h2', '', o[0])); if (o[1] || o[2] === null) b.appendChild(el('p', '', o[2] === null ? __T('Version ') + info.version : o[1]));
+        if (typeof o[2] === 'function') b.appendChild(can(el('div', 'key', o[3]), o[2]));
+        else if (o[2]) o[3].forEach(function (v) { var x = el('div', 'radio' + (info[o[2]] === v[0] ? ' yes' : '')); x.appendChild(el('i')); x.appendChild(document.createTextNode(v[1])); b.appendChild(can(x, function () { get('/settings?set=' + o[2] + '&v=' + v[0], function (r) { if (r) info = r; if (o[2] === 'remote' || o[2] === 'cursor' || o[2] === 'lang') { setTimeout(function () { location.reload(); }, 150); return; } [].forEach.call(b.querySelectorAll('.radio'), function (y) { y.classList.toggle('yes', y === x); }); }); })); });
+        right.appendChild(b);
+      });
+    }
+    s.appendChild(left); s.appendChild(right); page.appendChild(s); fill();
+  }
+  function install() { note(__T('Updating. TV Web closes by itself. Open it again after a minute.')); get('/update?install=1', function (r) { if (r && r.error) note(r.error); }); }
+
+  function go(n, stay) { where = NAMES[n] ? n : ''; history.replaceState(null, '', location.pathname + (where ? '#' + where : '')); window.scrollTo(0, 0); if (where === 'settings' && !info) { get('/settings', function (r) { info = r; draw(); start(); }); return; } draw(); start(stay); }
+  function start(stay) { choose(stay && page.querySelector('#tabs [data-n="' + where + '"]') || page.querySelector('.card,.line,#set .now') || page.querySelector('#tabs .now') || page.querySelector('.fo')); }
+
+  // what src/bar.js and the keys of src/tvblock.js ask for
+  window.__home = {
+    open: function (n) { go(n); }, back: function () { if (where) go(''); else __tvsay({ exit: 1 }); }, ready: function () { draw(); start(); if (tile) { var u = tile; tile = null; __tvb.go(u); } },
+    tabs: function (d) { open = d; if (where === 'tabs') draw(true); },
+    key: function (k) { if (!noted) return false; if (k === KEY.ENTER || k === KEY.BACK) { var f = noted; noted = null; $('note').style.display = 'none'; f(); } return true; }
+  };
+  page.addEventListener('click', function (e) { var f = e.target; while (f && f !== page && !(f.classList && f.classList.contains('fo'))) f = f.parentNode; if (f && f !== page) { choose(f); f.__go(); } });
+
+  $('note').addEventListener('click', function () { if (noted) window.__home.key(KEY.ENTER); });
+
+  // sites kept by an earlier version
+  try { var was = JSON.parse(localStorage.getItem('tvb-bookmarks') || '[]'); localStorage.removeItem('tvb-bookmarks'); was.filter(function (b) { return !/^https:\/\/(www\.(google\.com\/|tabii\.com\/tr|dailymotion\.com\/tr|ntv\.com\.tr\/)|archive\.org\/details\/feature_films)$/.test(b.u); }).forEach(function (b) { get('/marks?add=' + encodeURIComponent(b.u) + '&t=' + encodeURIComponent(b.t)); }); } catch (e) {}
+  var tile = /^#open=(https?%3A.+)$/i.exec(location.hash); if (tile) { try { tile = decodeURIComponent(tile[1]); } catch (e) { tile = null; } history.replaceState(null, '', 'home.html'); } // a tile of the home screen: opened as soon as the app is ready
+  where = location.hash.slice(1); if (where === 'crash') { where = ''; note(__T('That page was too much for this TV and has been closed.')); } if (!NAMES[where]) where = '';
+  draw(); var left = 4; function got() { if (!--left) { var on = document.querySelector('.fo.on'); draw(!!page.querySelector('.fo.on')); if (!on) start(); } }
+  get('/history', function (r) { past = r || []; got(); }); get('/recent', function (r) { recent = r || []; got(); }); get('/marks', function (r) { marks = r || []; got(); }); get('/settings', function (r) { info = r; got(); });
+  get('/update', function (r) { if (r && r.version) { update = r.version; draw(!!page.querySelector('.fo.on')); } });
+})();
+</script>
+</body>
+</html>

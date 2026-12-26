@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TV Web</title>
+<style>
+  /* looks like the empty start page, so that the start is one piece */
+  html, body { margin: 0; height: 100%; background: #f3f7fa; color: #14202a; font: 34px/1.5 sans-serif; }
+  body:before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 80px; background: #3f7389; border-top: 60px solid #24435a; }
+  #m { position: absolute; left: 0; right: 0; top: 46%; text-align: center; padding: 0 200px; }
+</style>
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<div id="m"></div>
+<script>
+(function () {
+  var URL0 = 'http://127.0.0.1:8099/home.html', API = 'http://127.0.0.1:8099', t0 = Date.now(), started = false, asked = false, first = true, box = document.getElementById('m');
+  function say(t) { box.textContent = t; }
+  function get(p, cb) {
+    var x = new XMLHttpRequest(); x.open('GET', API + p); x.timeout = 4000;
+    x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} cb(r); };
+    x.onerror = x.ontimeout = function () { cb(null); }; x.send();
+  }
+  // A tile of the TV's home screen was pressed: its page is to be opened. Kept for a minute, because some TVs start the app twice.
+  function wanted() {
+    var t = '', u = '', i, m, k; try { tizen.application.getCurrentApplication().getRequestedAppControl().appControl.data.forEach(function (d) { if (d.key === 'PAYLOAD') t = String(d.value[0]); }); } catch (e) {}
+    for (i = 0; t && i < 3 && !u; i++) { m = /https?:\/\/[^"\\\s]+/.exec(t); if (m) u = m[0]; else try { t = decodeURIComponent(t); } catch (e) { break; } }
+    try { if (u) localStorage.setItem('open', JSON.stringify({ u: u, t: Date.now() })); else { k = JSON.parse(localStorage.getItem('open') || '{}'); if (Date.now() - k.t < 60000) u = k.u; } } catch (e) {}
+    return u;
+  }
+  var want = wanted();
+  function keys() {
+    ['ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue', 'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'ChannelUp', 'ChannelDown']
+      .forEach(function (k) { try { tizen.tvinputdevice.registerKey(k); } catch (e) {} });
+  }
+  function service() {
+    started = true;
+    try {
+      tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), 'tvWebKgcmn.Service', function () {}, function (e) { say('The service did not start: ' + e.message); });
+    } catch (e) { say('The service did not start: ' + e.message); }
+  }
+  function step() {
+    get('/state' + (first ? '?first=1' : ''), function (s) {
+      if (s) first = false;
+      if (!s) { if (!started) service(); if (Date.now() - t0 < 20000) setTimeout(step, 300); else say('The service does not answer. Restart the TV and try again.'); return; }
+      if (s.attached) {
+        keys(); try { localStorage.removeItem('open'); } catch (e) {}
+        try { tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), 'tvWebKgcmn.Preview', function () {}, function () {}); } catch (e) {}
+        location.replace(URL0 + (want ? '#open=' + encodeURIComponent(want) : '')); return;
+      }
+      if (s.error && asked) { say(s.error); return; }
+      if (s.leave) { tizen.application.getCurrentApplication().exit(); return; }
+      if (s.busy) { setTimeout(step, 150); return; }
+      asked = true; var ip = '', v = '';
+      try { ip = webapis.network.getIp(); } catch (e) {}
+      try { v = tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version'); } catch (e) {}
+      // the TV's debugger has to be attached, which lets the service add its script; on some TVs the app has to be started again for that
+      get('/open?ip=' + encodeURIComponent(ip) + '&v=' + encodeURIComponent(v), function (r) {
+        if (r && r.ok && r.leave) tizen.application.getCurrentApplication().exit(); else if (r && r.ok) setTimeout(step, 150); else if (r && r.error) say(r.error); else setTimeout(step, 500);
+      });
+    });
+  }
+  document.addEventListener('keydown', function (e) { if (e.keyCode === 10009) try { tizen.application.getCurrentApplication().exit(); } catch (x) {} });
+  if (/exit/.test(location.search)) try { tizen.application.getCurrentApplication().exit(); return; } catch (e) {}
+  step();
+})();
+</script>
+</body>
+</html>

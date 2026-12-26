@@ -1,0 +1,11 @@
+{
+  "name": "tvweb",
+  "version": "1.7.2",
+  "private": true,
+  "description": "A web browser app for older Samsung TVs, with an ad blocker, a remote-control pointer and repairs for the old web engine.",
+  "license": "MIT",
+  "devDependencies": {
+    "acorn": "8.19.2",
+    "esbuild": "0.25.12"
+  }
+}
