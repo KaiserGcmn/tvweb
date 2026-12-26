@@ -2,9 +2,11 @@ node_modules/
 package-lock.json
 .sign/
 TVWeb.wgt
+TVWeb.update
 release/
 app/service/update-host.txt
 app/service/update-github.txt
+app/service/update.pem
 reports/
 # made by lists.js and build.js; the lists have licences of their own
 src/domains.txt

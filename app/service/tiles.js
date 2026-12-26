@@ -1,5 +1,5 @@
 /* The tiles above the app's icon on the TV's home screen (Samsung: "Smart Hub Preview"): the pages opened last.
- * index.js writes them to tiles.json; preview.js, a small service of its own, hands them to the TV. The TV starts that one
+ * app.js writes them to tiles.json; preview.js, a small service of its own, hands them to the TV. The TV starts that one
  * by itself every ten minutes and ends a service that stays longer than five, so the app's own service keeps out of it. */
 'use strict';
 var fs = require('fs'), path = require('path'), URL_ = require('url'), MOST = 360 * 1024; // the TV takes no larger pictures, only PNG and JPEG

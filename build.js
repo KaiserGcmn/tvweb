@@ -7,7 +7,7 @@ const pkg = JSON.parse(fs.readFileSync(at('package.json'), 'utf8'));
 if (!fs.existsSync(at('src/domains.txt'))) { console.error('src/domains.txt is missing: node lists.js downloads it.'); process.exit(1); }
 const names = [...new Set(fs.readFileSync(at('src/domains.txt'), 'utf8').trim().split(/\s+/))];
 const keyOf = new Function('return ' + /function keyOf[\s\S]*?\n  }/.exec(fs.readFileSync(at('src/tvblock.js'), 'utf8'))[0])();
-const core = [...new Set(names.map(keyOf))].sort(); if (core.length !== names.length || core.some(k => !/^[\w-]{6}$/.test(k))) throw new Error('two domains share a key');
+const core = [...new Set(names.map(keyOf))].sort(); if (core.join('') !== require('./app/service/lists.js').pack(names)) throw new Error('keyOf of app/service/lists.js is another one'); if (core.length !== names.length || core.some(k => !/^[\w-]{6}$/.test(k))) throw new Error('two domains share a key');
 let block = fs.readFileSync(at('src/tvblock.js'), 'utf8').replace('/*PLAYER*/', () => fs.readFileSync(at('src/player.js'), 'utf8')).replace('/*BAR*/', () => fs.readFileSync(at('src/bar.js'), 'utf8'));
 for (const [k, v] of Object.entries({ VERSION: pkg.version, HOME: 'http://127.0.0.1:8099/home.html', CORE: core.join('') })) block = block.replace(`'__${k}__'`, () => JSON.stringify(v));
 if (/__[A-Z_]+__/.test(block)) throw new Error('placeholder left');

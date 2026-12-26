@@ -60,12 +60,21 @@
   #hint { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; line-height: 64px; padding: 0 130px; background: #f3f7fa; color: #6b757d; font-size: 23px; }
   #note { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; background: rgba(10, 20, 28, .55); display: none; }
   #note div { position: absolute; left: 50%; top: 400px; width: 860px; margin-left: -470px; padding: 44px 40px 34px; background: #0e1d29; color: #fff; text-align: center; font-size: 29px; }
+  #up { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; background: #f3f7fa; color: #14202a; text-align: center; display: none; }
+  #up div { position: absolute; left: 50%; top: 340px; width: 900px; margin-left: -450px; font-size: 27px; }
+  #up h1 { margin: 0 0 8px; font-size: 44px; font-weight: 400; }
+  #up p { margin: 0; color: #5d6b75; }
+  #up s { display: block; height: 14px; margin: 56px 0 22px; background: #d5dee4; overflow: hidden; }
+  #up i { display: block; height: 100%; background: #0677b7; transform: translateX(-100%); transition: transform .3s linear; }
+  #up u { display: block; margin-bottom: 56px; text-decoration: none; }
   #note b { display: inline-block; margin-top: 30px; padding: 12px 70px; background: #fff; color: #14202a; font-weight: 400; }
   /* the dark look, if it is chosen in the settings; what the frame is on stays as it is */
   html.dark, .dark body, .dark #hint { background: #11181e; color: #dfe5e9; }
   .dark #tabs div, .dark #set .right { border-left-color: #2c3841; }
   .dark #tabs div:first-child { border-left-color: transparent; }
-  .dark #tabs div, .dark #hint, .dark .none, .dark .day, .dark .line u, .dark #set p { color: #93a0a9; }
+  .dark #up { background: #11181e; color: #dfe5e9; }
+  .dark #up s { background: #2c3841; }
+  .dark #tabs div, .dark #hint, .dark #up p, .dark .none, .dark .day, .dark .line u, .dark #set p { color: #93a0a9; }
   .dark #set .left div { color: #a9b5bd; }
   .dark #tabs .now, .dark #set .left .now { color: #eef2f4; }
   .dark .card, .dark .line, .dark .key { background: #1d272f; box-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
@@ -81,6 +90,7 @@
 <div id="page"></div>
 <div id="hint"></div>
 <div id="note"><div><span></span><br><b>OK</b></div></div>
+<div id="up"><div><h1></h1><p></p><s><i></i></s><u></u><p></p></div></div>
 <script>
 (function () {
   var KEY = { ENTER: 13, BACK: 10009 }, $ = function (i) { return document.getElementById(i); }, page = $('page');
@@ -101,6 +111,7 @@
 
   function get(p, f) { var x = new XMLHttpRequest(); x.open('GET', p); x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (f) f(r); }; x.onerror = function () { if (f) f(null); }; x.send(); }
   function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+  function day(t) { t = new Date(t); return ('0' + t.getDate()).slice(-2) + '.' + ('0' + (t.getMonth() + 1)).slice(-2) + '.' + t.getFullYear(); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function can(e, go, hold) { e.classList.add('fo'); e.__go = go; if (hold) e.__hold = hold; return e; }
   function choose(e) { if (window.__tvb && __tvb.choose) __tvb.choose(e); }
@@ -193,7 +204,7 @@
       right.innerHTML = ''; if (!info) return;
       PARTS[section][1].forEach(function (o) {
         if (o.does) { var k = el('div', 'keys'), c = /^(red|green|yellow|blue)$/.test(o.key); if (o.key) k.appendChild(el('b', c ? o.key : '', c ? '' : o.key)); k.appendChild(el('span', '', o.does)); right.appendChild(k); return; }
-        var b = el('div', 'item'); b.appendChild(el('h2', '', o[0])); if (o[1] || o[2] === null) b.appendChild(el('p', '', o[2] === null ? __T('Version ') + info.version : o[1]));
+        var b = el('div', 'item'); b.appendChild(el('h2', '', o[0])); if (o[1] || o[2] === null) b.appendChild(el('p', '', o[2] === null ? __T('Version ') + info.version : o[1])); if (o[2] === 'ads' && info.list) b.appendChild(el('p', '', __T('List of ad servers: ') + day(info.list)));
         if (typeof o[2] === 'function') b.appendChild(can(el('div', 'key', o[3]), o[2]));
         else if (o[2]) o[3].forEach(function (v) { var x = el('div', 'radio' + (info[o[2]] === v[0] ? ' yes' : '')); x.appendChild(el('i')); x.appendChild(document.createTextNode(v[1])); b.appendChild(can(x, function () { get('/settings?set=' + o[2] + '&v=' + v[0], function (r) { if (r) info = r; if (o[2] === 'remote' || o[2] === 'cursor' || o[2] === 'lang' || o[2] === 'dark') { setTimeout(function () { location.reload(); }, 150); return; } [].forEach.call(b.querySelectorAll('.radio'), function (y) { y.classList.toggle('yes', y === x); }); }); })); });
         right.appendChild(b);
@@ -201,7 +212,31 @@
     }
     s.appendChild(left); s.appendChild(right); page.appendChild(s); fill();
   }
-  function install() { note(__T('Updating. TV Web closes by itself. Open it again after a minute.')); get('/update?install=1', function (r) { if (r && r.error) note(r.error); }); }
+  // the update: how far it is comes from the service (bytes that arrived, bytes the TV took, the TV's own figure while it installs).
+  // here: the new version takes the place of this one and the app stays open; if not, the TV installs a package and closes the app
+  var STEPS = { load: [0, .9, __T('Downloading')], open: [.9, .1, __T('Opening the new version')], get: [0, .4, __T('Downloading')], copy: [.4, .3, __T('Copying to the TV')], install: [.7, .3, __T('Installing')] }, moving = false;
+  function install() {
+    if (moving) return; moving = true; var up = $('up'), p = up.querySelectorAll('p'), far = 0, was = '', at = Date.now(), text = '', here = false, closes = false, switched = false, old = info && info.version;
+    up.querySelector('h1').textContent = __T('Updating TV Web'); p[0].textContent = (old ? old + ' \u2192 ' : '') + update; show({ step: 'get', part: 0, here: true }); up.style.display = 'block';
+    function show(r) {
+      var s = STEPS[r.here && r.step === 'get' ? 'load' : r.step], t; if (!s) return; if (here && !r.here) far = 0; here = r.here; closes = !!r.back; far = Math.max(far, s[0] + s[1] * r.part); up.querySelector('i').style.transform = 'translateX(' + (far * 100 - 100).toFixed(1) + '%)'; up.querySelector('u').textContent = s[2] + '  ' + Math.round(far * 100) + '%';
+      t = here ? __T('The new version opens by itself.') : r.back ? __T('TV Web closes for a moment and opens again by itself. If it does not, open it after a minute. Leave the TV on.') : __T('TV Web closes by itself. Open it again after a minute. Leave the TV on.'); if (t !== text) p[1].textContent = text = t;
+    }
+    function over(t, then) { moving = false; up.style.display = 'none'; note(t, then); }
+    function leave() { get('/exit'); }
+    (function ask() {
+      if (!moving) return;
+      get('/update?progress=1', function (r) {
+        if (!moving) return; var now = JSON.stringify(r); if (r && now !== was) { was = now; at = Date.now(); if (r.version === update && r.attached) { location.replace('/home.html'); return; } show(r); }
+        if (Date.now() - at > (switched ? 45000 : 60000)) over(__T('The update did not finish. Open TV Web again and look for an update once more.')); else setTimeout(ask, 250);
+      });
+    })();
+    get('/update?install=1', function (r) {
+      if (!r) return; if (r.error) { over(r.error); return; } // no answer: the TV has closed the service to install
+      if (r.here) { switched = true; at = Date.now(); show({ step: 'open', part: .5, here: true }); return; }
+      show({ step: 'install', part: 1, back: closes }); if (closes) setTimeout(leave, 800); else over(__T('The new version is installed. Close TV Web and open it again.'), leave);
+    });
+  }
 
   function go(n, stay) { where = NAMES[n] ? n : ''; history.replaceState(null, '', location.pathname + (where ? '#' + where : '')); window.scrollTo(0, 0); if (where === 'settings' && !info) { get('/settings', function (r) { info = r; draw(); start(); }); return; } draw(); start(stay); }
   function start(stay) { choose(stay && page.querySelector('#tabs [data-n="' + where + '"]') || page.querySelector('.card,.line,#set .now') || page.querySelector('#tabs .now') || page.querySelector('.fo')); }
@@ -210,7 +245,7 @@
   window.__home = {
     open: function (n) { go(n); }, back: function () { if (where) go(''); else __tvsay({ exit: 1 }); }, ready: function () { draw(); start(); if (tile) { var u = tile; tile = null; __tvb.go(u); } },
     tabs: function (d) { open = d; if (where === 'tabs') draw(true); },
-    key: function (k) { if (!noted) return false; if (k === KEY.ENTER || k === KEY.BACK) { var f = noted; noted = null; $('note').style.display = 'none'; f(); } return true; }
+    key: function (k) { if (moving) return true; if (!noted) return false; if (k === KEY.ENTER || k === KEY.BACK) { var f = noted; noted = null; $('note').style.display = 'none'; f(); } return true; }
   };
   page.addEventListener('click', function (e) { var f = e.target; while (f && f !== page && !(f.classList && f.classList.contains('fo'))) f = f.parentNode; if (f && f !== page) { choose(f); f.__go(); } });
 
@@ -219,7 +254,7 @@
   // sites kept by an earlier version
   try { var was = JSON.parse(localStorage.getItem('tvb-bookmarks') || '[]'); localStorage.removeItem('tvb-bookmarks'); was.filter(function (b) { return !/^https:\/\/(www\.(google\.com\/|tabii\.com\/tr|dailymotion\.com\/tr|ntv\.com\.tr\/)|archive\.org\/details\/feature_films)$/.test(b.u); }).forEach(function (b) { get('/marks?add=' + encodeURIComponent(b.u) + '&t=' + encodeURIComponent(b.t)); }); } catch (e) {}
   var tile = /^#open=(https?%3A.+)$/i.exec(location.hash); if (tile) { try { tile = decodeURIComponent(tile[1]); } catch (e) { tile = null; } history.replaceState(null, '', 'home.html'); } // a tile of the home screen: opened as soon as the app is ready
-  where = location.hash.slice(1); if (where === 'crash') { where = ''; note(__T('That page was too much for this TV and has been closed.')); } if (!NAMES[where]) where = '';
+  where = location.hash.slice(1); if (where === 'crash') { where = ''; note(__T('That page was too much for this TV and has been closed.')); } if (where === 'failed') { where = ''; history.replaceState(null, '', 'home.html'); note(__T('The new version did not start. TV Web goes on with the one before.')); } if (!NAMES[where]) where = '';
   draw(); var left = 4; function got() { if (!--left) { var on = document.querySelector('.fo.on'); draw(!!page.querySelector('.fo.on')); if (!on) start(); } }
   get('/history', function (r) { past = r || []; got(); }); get('/recent', function (r) { recent = r || []; got(); }); get('/marks', function (r) { marks = r || []; got(); }); get('/settings', function (r) { info = r; got(); });
   get('/update', function (r) { if (r && r.version) { update = r.version; draw(!!page.querySelector('.fo.on')); } });

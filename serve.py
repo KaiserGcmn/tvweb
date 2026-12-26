@@ -2,7 +2,7 @@
 """Offers TVWeb.wgt to the TV. Usage: python3 serve.py [FILE.wgt]
 
 The app on the TV asks this computer (service/update-host.txt) for a newer version each time its start screen opens.
-Only the package and its version number are served, nothing else of this computer.
+Only the package, the update next to it (TVWeb.update) and their version number are served, nothing else of this computer.
 "Report a problem" in the app's menu sends a description of the open page here; it is kept in reports/, the last 20."""
 import http.server, ipaddress, json, sys, time, zipfile, pathlib
 
@@ -15,6 +15,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body, kind = json.dumps({'version': zipfile.ZipFile(wgt).read('service/version.txt').decode().strip()}).encode(), 'application/json'
         elif self.path == '/TVWeb.wgt':
             body, kind = wgt.read_bytes(), 'application/octet-stream'
+        elif self.path == '/TVWeb.update' and wgt.with_suffix('.update').exists():
+            body, kind = wgt.with_suffix('.update').read_bytes(), 'application/octet-stream'
         else:
             self.send_error(404)
             return

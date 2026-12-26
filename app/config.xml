@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="https://github.com/KaiserGcmn/tvweb" version="1.9.2" viewmodes="maximized">
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="https://github.com/KaiserGcmn/tvweb" version="1.9.4" viewmodes="maximized">
     <access origin="*" subdomains="true"></access>
     <tizen:application id="tvWebKgcmn.TVWeb" package="tvWebKgcmn" required_version="3.0"/>
     <content src="index.html"/>
@@ -21,6 +21,7 @@
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
     <tizen:privilege name="http://tizen.org/privilege/unlimitedstorage"/>
     <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:privilege name="http://tizen.org/privilege/alarm"/>
     <tizen:profile name="tv-samsung"/>
     <tizen:service id="tvWebKgcmn.Service">
         <tizen:content src="service/index.js"/>

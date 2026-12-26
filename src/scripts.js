@@ -19,7 +19,7 @@
   function given(s, t) { // the script that the debugger runs now sees itself as the current one
     if (s) Object.defineProperty(d, 'currentScript', { configurable: true, get: function () { return s; } }); try { halt(t); } finally { if (s) delete d.currentScript; }
   }
-  function halt(t) { if (w.__tvhalt) w.__tvhalt(t); } // a script of its own (service/index.js, HALT), the only one the debugger stops in
+  function halt(t) { if (w.__tvhalt) w.__tvhalt(t); } // a script of its own (service/app.js, HALT), the only one the debugger stops in
   function ask(how, path, body) { var x = new XMLHttpRequest(); x.open(how, path, false); x.send(body); job = +x.getResponseHeader('X-Job') || 0; return x.status === 200 ? x.responseText : null; }
   function put(c, was) { var s = d.createElement('script'), k = was.nonce || was.getAttribute('nonce'); if (k) s.setAttribute('nonce', k); s.text = c; if (was.parentNode) was.parentNode.insertBefore(s, was.nextSibling); /* behind it: scripts look for the element before them */ else (d.head || d.documentElement).appendChild(s); if (s.parentNode) s.parentNode.removeChild(s); }
   function inject(code, was, url) {
