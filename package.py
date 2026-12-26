@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Packs app/ into TVWeb.wgt and signs it like Tizen Studio does, with Tizen's public developer certificates.
-Usage: package.py CERTDIR   (the "certificates" folder of Tizen's certificate-generator, only for the first run)
+Usage: package.py [--release] [CERTDIR]   (the "certificates" folder of Tizen's certificate-generator, only for the first run)
+--release writes release/TVWeb.wgt, the package for everybody: without the address of your computer and without pictures of other
+people's sites. A TV that had both from an earlier package keeps them.
 The keys are kept in .sign/ : the TV accepts an update only with the same author key."""
 import base64, hashlib, os, re, subprocess, sys, urllib.parse, zipfile
 here = os.path.dirname(os.path.abspath(__file__)); K = os.path.join(here, '.sign'); app = os.path.join(here, 'app')
@@ -43,13 +45,16 @@ def sign(files, name, role, key, certs):
             ''.join('<X509Certificate>\n%s\n</X509Certificate>\n' % cert(c) for c in certs) + '</X509Data>\n</KeyInfo>\n<Object Id="prop">' + inner % '' + '</Object>\n</Signature>\n').encode()
 
 if __name__ == '__main__':
-    if not os.path.exists(os.path.join(K, 'author.key')): keys(sys.argv[1])
-    files = []
+    public = '--release' in sys.argv; args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if not os.path.exists(os.path.join(K, 'author.key')): keys(args[0])
+    files = []; out = os.path.join(here, 'release' if public else '.', 'TVWeb.wgt'); os.makedirs(os.path.dirname(out), exist_ok=True)
     for r, _, fs in os.walk(app):
-        for f in fs: files.append((os.path.relpath(os.path.join(r, f), app), open(os.path.join(r, f), 'rb').read()))
+        for f in fs:
+            n = os.path.relpath(os.path.join(r, f), app)
+            if not (public and (n == 'service/update-host.txt' or n.startswith('sites/'))): files.append((n, open(os.path.join(r, f), 'rb').read()))
     files.sort()
     files.insert(0, ('author-signature.xml', sign(files, 'AuthorSignature', 'author', 'author.key', ('author.pem', 'author-ca.pem'))))
     files.insert(0, ('signature1.xml', sign(files, 'DistributorSignature', 'distributor', 'dist.key', ('dist.pem', 'dist-ca.pem'))))
-    with zipfile.ZipFile(os.path.join(here, 'TVWeb.wgt'), 'w', zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         for n, d in files: z.writestr(n, d)
-    print('TVWeb.wgt', os.path.getsize(os.path.join(here, 'TVWeb.wgt')), 'bytes,', len(files), 'files')
+    print(os.path.relpath(out, here), os.path.getsize(out), 'bytes,', len(files), 'files')

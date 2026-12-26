@@ -78,18 +78,36 @@ function debugLaunch(version, cb, wait) {
   });
 }
 
-// ---- update: a computer in the home network offers a newer TVWeb.wgt, the TV itself checks its signature
-var OFFER = 8098, offer = null;
+// ---- update: a computer in the home network or GitHub offers a newer TVWeb.wgt, the TV itself checks its signature
+var OFFER = 8098, offer = null, github = require('./github.js'), later = null, DAY = 864e5;
+function own_(n) { try { return fs.readFileSync(path.join(__dirname, n)); } catch (e) { return null; } }
+function computer() { var h = own_('update-host.txt'); return h ? h.toString().trim() : String(readFile('own.json', {}).host || ''); }
+// The package on GitHub has neither the address of the own computer nor pictures of sites: those of an earlier package stay on the TV.
+function keepOwn() {
+  var o = readFile('own.json', {}), from = path.join(__dirname, '..', 'sites'), to = path.join(store, 'sites'); if (o.v === VERSION) return;
+  try { var l = fs.readdirSync(from); try { fs.mkdirSync(to); } catch (e) {} l.forEach(function (f) { fs.writeFileSync(path.join(to, f), fs.readFileSync(path.join(from, f))); }); } catch (e) {}
+  keepFile('own.json', { v: VERSION, host: computer() });
+}
 function fetch(host, p, cb) { var done = false, r = http.get({ host: host, port: OFFER, path: p, agent: false }, function (q) { var b = []; q.on('data', function (x) { b.push(x); }); q.on('end', function () { end(q.statusCode === 200 ? Buffer.concat(b) : null); }); }); function end(v) { if (!done) { done = true; cb(v); } } r.on('error', function () { end(null); }); r.setTimeout(p === '/TVWeb.wgt' ? 20000 : 1500, function () { r.abort(); end(null); }); }
 function newerThan(a, b) { a = String(a).split('.'); b = String(b).split('.'); for (var i = 0; i < 3; i++) if ((+a[i] || 0) !== (+b[i] || 0)) return (+a[i] || 0) > (+b[i] || 0); return false; }
-function look(cb) {
-  var host = ''; try { host = fs.readFileSync(path.join(__dirname, 'update-host.txt'), 'utf8').trim(); } catch (e) {} if (!host) { cb(null); return; }
+function near(cb) { // the computer in the home network
+  var host = computer(); if (!host) { cb(null); return; }
   if (!speed) { var sp = readFile('speed.json', {}); speed = sp.s ? sp.v + '-' + sp.s : ''; }
-  fetch(host, '/tvweb.json' + (started ? '?start=' + started + (speed ? '&speed=' + encodeURIComponent(speed) : '') + (google.asked ? '&google=' + google.refused + 'of' + google.asked + '-next' + (google.moreRefused || 0) + 'of' + (google.more || 0) + '-' + (google.way || []).join('') : '') + '&tiles=' + encodeURIComponent(String((store && tiles.last(store).how) || '-').slice(0, 80)) : ''), function (b) { var v = null; try { v = JSON.parse(b.toString()).version; } catch (e) {} offer = v && newerThan(v, VERSION) ? { host: host, version: v } : null; cb(offer); });
+  fetch(host, '/tvweb.json' + (started ? '?start=' + started + (speed ? '&speed=' + encodeURIComponent(speed) : '') + (google.asked ? '&google=' + google.refused + 'of' + google.asked + '-next' + (google.moreRefused || 0) + 'of' + (google.more || 0) + '-' + (google.way || []).join('') : '') + '&tiles=' + encodeURIComponent(String((store && tiles.last(store).how) || '-').slice(0, 80)) : ''), function (b) { var v = null; try { v = JSON.parse(b.toString()).version; } catch (e) {} cb(v && newerThan(v, VERSION) ? { host: host, version: v } : null); });
+}
+function far(cb) { github.latest(function (e, v) { var k = readFile('github.json', {}); keepFile('github.json', e ? { t: Date.now() - DAY + 72e5, v: k.v } : { t: Date.now(), v: v }); if (cb) cb(e, v); }); }
+// now: asked for in the settings. By itself GitHub is asked once a day at most, half a minute after the start; what it says is offered from then on.
+function look(cb, now) {
+  near(function (mine) {
+    function best(v) { var g = v && newerThan(v, VERSION) ? { github: true, version: v } : null; offer = !g || mine && !newerThan(g.version, mine.version) ? mine : g; cb(offer); }
+    if (!github.on) { best(); return; }
+    if (now) { far(function (e, v) { if (e && !mine) { offer = null; cb(null, true); } else best(v); }); return; }
+    var k = readFile('github.json', {}); best(k.v); if (!(Math.abs(Date.now() - k.t) < DAY) && !later) later = setTimeout(function () { later = null; far(); }, 30000);
+  });
 }
 function install(cb) {
   if (!offer) { cb(T('No update was found.')); return; }
-  fetch(offer.host, '/TVWeb.wgt', function (w) {
+  function got(w) {
     if (!w || w.length < 1000) { cb(T('The update could not be fetched.')); return; }
     var to = '/home/owner/share/tmp/sdk_tools/TVWeb.wgt', answer = '', said = false; function say(e) { if (!said) { said = true; cb(e); } }
     function part(id, d) { var h = new Buffer(8); h.write(id, 0, 4, 'ascii'); h.writeUInt32LE(typeof d === 'number' ? d : d.length, 4); return typeof d === 'number' ? h : Buffer.concat([h, d]); }
@@ -110,11 +128,12 @@ function install(cb) {
         })();
       }
     });
-  });
+  }
+  if (offer.github) github.fetch(offer.version, got); else fetch(offer.host, '/TVWeb.wgt', got);
 }
 
 // ---- recently opened pages, on the TV only
-var recent = [], past = [], settings = {}, DEFAULT = { size: 150, cursor: 'normal', remote: 'frame', ads: true, fixes: true, results: true, hide: false, tiles: true, lang: 'en', sizes: {} }, words = require('./words.js'), tiles = require('./tiles.js');
+var recent = [], past = [], settings = {}, DEFAULT = { size: 150, cursor: 'normal', remote: 'frame', ads: true, fixes: true, results: true, hide: false, dark: false, tiles: true, lang: 'en', sizes: {} }, words = require('./words.js'), tiles = require('./tiles.js');
 function T(t) { return words.say(t, setting('lang')); }
 var HOME = 'http://127.0.0.1:' + PORT + '/home.html', marks = [], tabs = [{ u: HOME, t: 'Featured' }], cur = 0; // the TV has one page: a tab is the address it goes back to
 function keepFile(n, v) { if (store) try { fs.writeFileSync(path.join(store, n), JSON.stringify(v)); } catch (e) {} }
@@ -122,7 +141,7 @@ function readFile(n, v) { if (store) try { return JSON.parse(fs.readFileSync(pat
 function setting(k) { return settings[k] === undefined ? DEFAULT[k] : settings[k]; }
 function allSettings() { var o = {}; Object.keys(DEFAULT).forEach(function (k) { o[k] = setting(k); }); return o; }
 function change(k, v) {
-  if (k === 'size') { v = Math.round(+v); if (!(v >= 50 && v <= 300)) return; settings.sizes = {}; } else if (k === 'cursor') { if (!/^(slow|normal|fast)$/.test(v)) return; } else if (k === 'remote') { if (!/^(pointer|frame)$/.test(v)) return; } else if (k === 'lang') { if (v !== 'en' && !words.all[v]) return; } else if (/^(ads|fixes|results|hide|tiles)$/.test(k)) v = v === 'true'; else return;
+  if (k === 'size') { v = Math.round(+v); if (!(v >= 50 && v <= 300)) return; settings.sizes = {}; } else if (k === 'cursor') { if (!/^(slow|normal|fast)$/.test(v)) return; } else if (k === 'remote') { if (!/^(pointer|frame)$/.test(v)) return; } else if (k === 'lang') { if (v !== 'en' && !words.all[v]) return; } else if (/^(ads|fixes|results|hide|tiles|dark)$/.test(k)) v = v === 'true'; else return;
   settings[k] = v; keepFile('settings.json', settings); if (k === 'tiles' || k === 'lang') home_(); if (live) live.settings();
 }
 function keepRecent() { if (store) try { fs.writeFileSync(path.join(store, 'recent.json'), JSON.stringify(recent)); } catch (e) {} }
@@ -184,7 +203,7 @@ var LOOK = '(' + function () {
   return JSON.stringify(o);
 } + ')()';
 function mail(o, cb) {
-  var host = '', done = false; function end(ok) { if (!done) { done = true; cb(ok); } } try { host = fs.readFileSync(path.join(__dirname, 'update-host.txt'), 'utf8').trim(); } catch (e) {} if (!host) { end(false); return; }
+  var host = '', done = false; function end(ok) { if (!done) { done = true; cb(ok); } } host = computer(); if (!host) { end(false); return; }
   var b = buf(JSON.stringify(o)), r = http.request({ host: host, port: OFFER, path: '/report', method: 'POST', agent: false, headers: { 'Content-Type': 'application/json', 'Content-Length': b.length } }, function (q) { q.resume(); end(q.statusCode === 200); });
   r.on('error', function () { end(false); }); r.setTimeout(4000, function () { r.abort(); end(false); }); r.end(b);
 }
@@ -227,7 +246,7 @@ function attach(n, hosts, port, tries, most, lost) {
         send('Debugger.setPauseOnExceptions', { state: 'uncaught' }, function () { if (n === run) { state.attached = true; state.busy = false; state.error = ''; started = way.way + '-' + (Date.now() - since) + 'ms-pages' + pages; } });
       }
       var added = null; // the script with the settings in front of it, for every page that opens from now on
-      function whole() { return 'window.__tvset=' + JSON.stringify({ cursor: setting('cursor'), remote: setting('remote'), ads: setting('ads'), fixes: setting('fixes'), results: setting('results'), hide: setting('hide'), size: setting('size'), sizes: settings.sizes || {} }) + ';' + words.put(script, setting('lang')) + '\n//# sourceURL=tvweb.js'; }
+      function whole() { return 'window.__tvset=' + JSON.stringify({ cursor: setting('cursor'), remote: setting('remote'), ads: setting('ads'), fixes: setting('fixes'), results: setting('results'), hide: setting('hide'), dark: setting('dark'), size: setting('size'), sizes: settings.sizes || {} }) + ';' + words.put(script, setting('lang')) + '\n//# sourceURL=tvweb.js'; }
       // The debugger may stop in this script only. Chromium 56 crashes when it stops at some errors of a page itself, such as a
       // refused fetch, so every script with an address counts as a "black box"; this one has none.
       var HALT = "if(location.protocol!=='file:'&&!/^(www\\.)?google\\./.test(location.hostname)&&!window.__tvhalt)(function(){window.__tvbegan=performance.now();var s=document.createDocumentFragment(),t='';s.addEventListener('a',function(){throw t});Object.defineProperty(window,'__tvhalt',{value:function(x){t=x;s.dispatchEvent(new Event('a'))}})})();";
@@ -363,7 +382,7 @@ var way = {}, since = 0, started = '', pages = 1; // pages: 2 when the TV starte
 var alone = null;
 function used() { if (alone) { clearTimeout(alone); alone = null; } }
 module.exports.onStart = function () {
-  if (server) return; openStore();
+  if (server) return; openStore(); if (store) keepOwn();
   alone = setTimeout(function () { tiles.publish(store || '', function () { try { tizen.application.getCurrentApplication().exit(); } catch (e) {} }); }, 15000);
   script = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'); // its texts are put in by words.js
   var home = fs.readFileSync(path.join(__dirname, '..', 'home.html'), 'utf8');
@@ -373,6 +392,12 @@ module.exports.onStart = function () {
     function own(o) { r.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(o)); }
     function text(c) { r.writeHead(c ? 200 : 204, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); r.end(c || ''); }
     if (u.pathname === '/job') { if (jobs[u.query.id]) work(jobs[u.query.id]); text('ok'); return; }
+    // style sheets that src/layout.js has converted: kept for the site that sent them, and given to nobody else
+    if (u.pathname === '/css') {
+      var from = /^https?:\/\/[^\/]+/.exec(q.headers.origin || q.headers.referer || ''), key = String(u.query.k || ''), file = store && from && /^[\d.-]{10,90}$/.test(key) && path.join(store, digest(['css', VERSION, from[0], key].join('\n'))); if (!file) { text(''); return; }
+      if (q.method === 'POST') { var part = [], sum = 0; q.on('data', function (x) { sum += x.length; if (sum < 2097152) part.push(x); }); q.on('end', function () { if (sum && sum < 2097152) fs.writeFile(file, Buffer.concat(part), function () {}); text(''); }); return; }
+      fs.readFile(file, function (e, d) { text(e ? '' : d); }); return;
+    }
     if (u.pathname === '/js' && q.method === 'POST') {
       var b = []; q.on('data', function (x) { b.push(x); }); q.on('end', function () { var j = { src: Buffer.concat(b).toString('utf8'), url: u.query.url || '' }; work(j); if (j.code && j.url) { given[digest(j.src)] = 1; for (var i = failed.length - 1; i >= 0; i--) if (failed[i].url === j.url) { j.ctx = failed.splice(i, 1)[0].executionContextId; break; } j.ctx = +u.query.ctx || j.ctx; var k = ++jobs.n; jobs[k] = j; delete jobs[k - 8]; r.setHeader('X-Job', String(k)); r.setHeader('Access-Control-Expose-Headers', 'X-Job'); } text(j.code); }); return;
     }
@@ -385,14 +410,14 @@ module.exports.onStart = function () {
       if (u.query.remove) marks = marks.filter(function (x) { return x.u !== u.query.remove; }); if (/^https?:/.test(u.query.add || '') && !marks.some(function (x) { return x.u === u.query.add; })) marks.push({ u: u.query.add, t: String(u.query.t || u.query.add), icon: '' });
       if (u.query.remove || u.query.add) keepFile('bookmarks.json', marks); own(marks); return;
     }
-    if (/^\/sites\/[a-z]+\.jpg$/.test(u.pathname)) { fs.readFile(path.join(__dirname, '..', u.pathname), function (e, d) { r.writeHead(e ? 404 : 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' }); r.end(e ? '' : d); }); return; }
+    if (/^\/sites\/[a-z]+\.jpg$/.test(u.pathname)) { var pic = function (e, d) { r.writeHead(e ? 404 : 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' }); r.end(e ? '' : d); }; fs.readFile(path.join(__dirname, '..', u.pathname), function (e, d) { if (e && store) fs.readFile(path.join(store, u.pathname), pic); else pic(e, d); }); return; }
     if (u.pathname === '/settings') {
       if (u.query.set) change(u.query.set, u.query.v); if (u.query.clear === 'cookies' && live) live.clear('cookies');
       if (u.query.clear === 'scripts' && store) try { fs.readdirSync(store).forEach(function (f) { if (/^[0-9a-f]{40}$/.test(f)) fs.unlinkSync(path.join(store, f)); }); } catch (e) {}
       var a = allSettings(); a.version = VERSION; own(a); return;
     }
-    if (u.pathname === '/update') { if (u.query.install) install(function (e) { own(e ? { error: e } : { ok: true }); }); else look(function (o) { own(o ? { version: o.version } : {}); }); return; }
-    if (u.pathname === '/state') { if (u.query.first) pages++; json(state); } else if (u.pathname === '/open') open(u.query, json);
+    if (u.pathname === '/update') { if (u.query.install) install(function (e) { own(e ? { error: e } : { ok: true }); }); else look(function (o, e) { own(o ? { version: o.version } : e ? { silent: true } : {}); }, !!u.query.now); return; }
+    if (u.pathname === '/state') { if (u.query.first) pages++; state.dark = setting('dark'); json(state); } else if (u.pathname === '/open') open(u.query, json);
     else if (u.pathname === '/home.html') { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(words.put(home, setting('lang')).replace('<html lang="en">', '<html lang="' + setting('lang') + '">')); } else { r.writeHead(404); r.end(); }
   });
   server.on('error', function () { server = null; }); server.listen(PORT, '127.0.0.1');

@@ -190,8 +190,9 @@
     var out = { low: 0, list: [] }; if (theaterEl === v) return out; var r = v.getBoundingClientRect(), low = Math.min(innerHeight, r.bottom), top = low, found = [], again = true;
     var root = theaterEl && theaterEl.contains(v) ? theaterEl : document.webkitFullscreenElement && document.webkitFullscreenElement.contains(v) ? document.webkitFullscreenElement : boxOf(v) || v.parentElement, l = root ? root.getElementsByTagName('*') : [], i, e, b;
     for (i = 0; i < l.length && i < 700; i++) {
-      e = l[i]; if (e.ownerSVGElement || e === v || e.contains(v) || isOurs(e)) continue; b = e.getBoundingClientRect();
+      e = l[i]; b = e.getBoundingClientRect();
       if (b.width < r.width * 0.3 || b.height < 1 || b.height > Math.min(200, r.height * 0.42) || b.bottom > low + 12 || b.bottom < low - 200) continue;
+      if (e.ownerSVGElement || e === v || e.contains(v) || isOurs(e)) continue;
       if (/sub(title)?s?\b|caption|cue|text-track|altyaz/i.test(e.className) || !(e.matches(WORKS) || e.querySelector(WORKS))) continue;
       if (!full && /next-?up|up-?next|related|tooltip|menu|popup|settings/i.test(e.className) && ![].some.call(e.getElementsByTagName('*'), function (x) { return !x.firstElementChild && x.offsetWidth && seen_(x); })) continue; // comes up only now and then: no room is kept for it
       found.push({ e: e, t: b.top, b: b.bottom });
@@ -208,20 +209,21 @@
     m.list.forEach(function (e) { if (!e.hasAttribute('data-tvb-bar')) origSetAttr.call(e, 'data-tvb-bar', ''); }); if (v.controls) { v.controls = false; v.__tvc = true; }
   }
   function bothBars() { [].forEach.call(document.querySelectorAll('[data-tvb-bar]'), function (e) { e.removeAttribute('data-tvb-bar'); }); [].forEach.call(document.getElementsByTagName('video'), function (v) { if (v.__tvc) { v.__tvc = false; v.controls = true; } }); }
-  function playShow() {
+  function playShow(calm) { // calm: the pointer only moves; the buttons are up and are drawn twice a second anyway. Says whether it has drawn
     var v = film(); if (!v || disabled && !theaterEl) return; if (!pl.box) {
       addStyle(PLAY_CSS, 'tvb-playcss'); pl.box = document.createElement('div'); pl.box.id = 'tvb-play';
     }
-    pl.up = true; clearTimeout(pl.hide); pl.hide = setTimeout(playHide, pl.open && pl.open !== 'level' ? 12000 : 4000); playDraw(); if (!pl.tick) pl.tick = setInterval(playDraw, 500);
+    pl.up = true; clearTimeout(pl.hide); pl.hide = setTimeout(playHide, pl.open && pl.open !== 'level' ? 12000 : 4000); if (calm === true && pl.tick && pl.drawn === v) return false; playDraw(); if (!pl.tick) pl.tick = setInterval(function () { playDraw(true); }, 500); return true;
   }
   function playHide() { pl.up = false; pl.open = ''; clearTimeout(pl.hide); clearInterval(pl.tick); pl.tick = 0; if (pl.box) pl.box.classList.remove('up'); }
-  function playDraw() {
-    var v = film(), b = pl.box, f = document.webkitFullscreenElement, full = !!(theaterEl || f), home; if (!v || !b) return;
+  function playDraw(tick) {
+    var v = film(), t = performance.now(), b = pl.box, f = document.webkitFullscreenElement, full = !!(theaterEl || f), home; if (!v || !b) return; pl.drawn = v;
     home = f && !/^(VIDEO|IFRAME)$/.test(f.tagName) ? f : document.documentElement; if (b.parentNode !== home) home.appendChild(b);
     oneBar(v, full);
     var r = v.getBoundingClientRect(), L = full ? 0 : Math.max(0, r.left), R = full ? innerWidth : Math.min(innerWidth, r.right), B = full ? innerHeight : Math.min(innerHeight, r.bottom), w = R - L, whole = full, ends = isFinite(v.duration) && v.duration > 0;
     if (w < 260 || !full && r.height < 150) { b.classList.remove('up'); return; }
-    var q = offer('quality'), s = full ? offer('subtitles') : [], a = full ? offer('audio') : [], now = q.filter(function (o) { return o.on; })[0];
+    if (tick !== true || !pl.offers || pl.offers.full !== full || pl.offers.v !== v || t - pl.offers.t > 1400) pl.offers = { t: t, v: v, full: full, q: offer('quality'), s: full ? offer('subtitles') : [], a: full ? offer('audio') : [] }; // the player itself is asked: not at every look
+    var q = pl.offers.q, s = pl.offers.s, a = pl.offers.a, now = q.filter(function (o) { return o.on; })[0];
     var made = [whole, ends, full, v.paused, !loud(v), loud(v) > 0.5, pl.open, JSON.stringify([q, s, a])].join();
     if (made !== pl.made) {
       pl.made = made; b.innerHTML = ''; pl.hot = pl.level = null;
@@ -240,22 +242,23 @@
       choice('audio', a, __T('Audio')); choice('subtitles', s, __T('Subtitles')); choice('quality', q, now ? now.t : __T('Quality')); button(full ? 'small' : 'full', fullFilm);
     }
     var size = Math.max(13, Math.min(30, full ? w / 64 : w / 46)), low = (pl.low ? pl.low + 6 : whole ? size : 8), m = b.querySelector('.list');
-    b.style.fontSize = size + 'px'; b.style.bottom = innerHeight - B + low + 'px'; b.style.right = innerWidth - R + (whole ? w * 0.03 : 8) + 'px'; b.style.left = whole ? w * 0.03 + 'px' : 'auto'; if (m) m.style.maxHeight = Math.max(120, B - low - size * 4) + 'px';
-    if (whole) { pl.time.textContent = ends ? clock(v.currentTime) + ' / ' + clock(v.duration) : __T('Live'); if (ends) pl.bar.firstChild.style.width = v.currentTime / v.duration * 100 + '%'; }
+    size = [size + 'px', innerHeight - B + low + 'px', innerWidth - R + (whole ? w * 0.03 : 8) + 'px', whole ? w * 0.03 + 'px' : 'auto', Math.max(120, B - low - size * 4) + 'px']; if (m) m.style.maxHeight = size[4];
+    if (b.__at !== size.join()) { b.__at = size.join(); b.style.fontSize = size[0]; b.style.bottom = size[1]; b.style.right = size[2]; b.style.left = size[3]; }
+    if (whole) { m = ends ? clock(v.currentTime) + ' / ' + clock(v.duration) : __T('Live'); if (pl.time.textContent !== m) pl.time.textContent = m; if (ends) pl.bar.firstChild.style.width = v.currentTime / v.duration * 100 + '%'; }
     if (pl.level) { var n_ = Math.round(loud(v) * 100) + '%'; pl.level.firstChild.firstChild.style.width = n_; if (pl.num.textContent !== n_) pl.num.textContent = n_; }
     b.classList.add('up');
   }
 
   // ---- the pointer: true when it is on these buttons, which then belong to nobody else
-  function playAt(x, y, press) {
-    var e = pl.up && pl.box ? document.elementFromPoint(x, y) : null; if (!e || !pl.box.contains(e)) { if (pl.hot) { pl.hot.classList.remove('hot'); pl.hot = null; } if (pl.open === 'level') { pl.open = ''; if (pl.up) playDraw(); } return false; }
+  function playAt(x, y, press, e) { // e: what lies there, if that is known already
+    if (!pl.up || !pl.box) e = null; else if (e === undefined) e = document.elementFromPoint(x, y); if (!e || !pl.box.contains(e)) { if (pl.hot) { pl.hot.classList.remove('hot'); pl.hot = null; } if (pl.open === 'level') { pl.open = ''; if (pl.up) playDraw(); } return false; }
     while (e !== pl.box && !e.__go) e = e.parentNode; if (e === pl.box) e = null;
     if (e && (e === pl.sound ? !pl.open : pl.open === 'level' && e !== pl.level)) { pl.open = e === pl.sound ? 'level' : ''; playDraw(); return playAt(x, y, press); } // on the loudspeaker: its slider comes
     if (pl.hot !== e) { if (pl.hot) pl.hot.classList.remove('hot'); pl.hot = e; if (e) e.classList.add('hot'); } if (press && e) e.__go(x); return true;
   }
-  function overFilm(x, y) {
+  function overFilm(x, y, e) {
     var v = asIs ? null : film(), r = v && v.getBoundingClientRect(); if (!v) return false;
-    if (theaterEl || x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) playShow(); return playAt(x, y);
+    if (theaterEl || x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) { if (playShow(true)) e = undefined; } return playAt(x, y, false, e);
   }
   var toldAt = 0; window.addEventListener('mousemove', function (e) {
     if (!e.isTrusted) return; if (!isTop && performance.now() - toldAt > 500) { toldAt = performance.now(); window.top.postMessage({ tvb: 'mouse' }, '*'); } overFilm(e.clientX, e.clientY);

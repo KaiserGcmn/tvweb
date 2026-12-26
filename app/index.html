@@ -8,7 +8,14 @@
   html, body { margin: 0; height: 100%; background: #f3f7fa; color: #14202a; font: 34px/1.5 sans-serif; }
   body:before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 80px; background: #3f7389; border-top: 60px solid #24435a; }
   #m { position: absolute; left: 0; right: 0; top: 46%; text-align: center; padding: 0 200px; }
+  html.dark, .dark body { background: #11181e; color: #dfe5e9; }
+  .dark body:before { background: #1d2830; border-color: #0c1217; }
 </style>
+<script>
+  // the service keeps the settings; this one is noted here too, as the screen is drawn before the service answers
+  function dark(on) { document.documentElement.className = on ? 'dark' : ''; }
+  try { dark(localStorage.getItem('dark') === '1'); } catch (e) {}
+</script>
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
@@ -42,7 +49,7 @@
   }
   function step() {
     get('/state' + (first ? '?first=1' : ''), function (s) {
-      if (s) first = false;
+      if (s) { first = false; dark(s.dark); try { localStorage.setItem('dark', s.dark ? '1' : '0'); } catch (e) {} }
       if (!s) { if (!started) service(); if (Date.now() - t0 < 20000) setTimeout(step, 300); else say('The service does not answer. Restart the TV and try again.'); return; }
       if (s.attached) {
         keys(); try { localStorage.removeItem('open'); } catch (e) {}

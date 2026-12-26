@@ -17,13 +17,15 @@
   function act(e, go, tip, hold) { e.classList.add('fo'); e.__go = go; if (hold) e.__hold = hold; if (tip) e.setAttribute('data-tip', tip); return e; }
   function icon(n) { return '<svg viewBox="0 0 24 24"><path d="' + ICON[n] + '"/></svg>'; }
   function round(n, tip, go, cls) { var b = el('div', 'b ' + (cls || '')); b.innerHTML = icon(n); return act(b, go, tip); }
-  function scale() { return innerWidth / 1920; }
+  function scale() { return W() / 1920; }
 
   // ---- size of the page: the TV's engine follows <meta name="viewport">, also while the page is open.
   // At 150 % a page gets a screen 1280 wide, as with the size setting of any browser. A film in full screen is shown 1:1.
   function size() { return onHome || filled ? 100 : SET.sizes && SET.sizes[location.hostname] || SET.size || 100; }
+  var viewed = '';
   function view() {
     var z = size() / 100, w = screen.width || 1920, c = 'width=' + Math.round(w / z) + ', initial-scale=' + z + ', minimum-scale=' + z + ', maximum-scale=' + z + ', user-scalable=no', l = document.querySelectorAll('meta[name="viewport" i]'), m;
+    if (viewed !== c) { viewed = c; if (screen.width) { wide = Math.round(w / z); tall = Math.round(screen.height / z); } } // what the window will have then
     if (!l.length) { m = el('meta'); m.name = 'viewport'; m.content = c; place(m); return; }
     for (var i = 0; i < l.length; i++) if (l[i].getAttribute('content') !== c) l[i].setAttribute('content', c);
   }
@@ -32,14 +34,15 @@
     if (by > 0) { for (i = 0; i < SIZES.length && SIZES[i] <= n; i++); } else { for (i = SIZES.length - 1; i > 0 && SIZES[i] >= n; i--); }
     n = SIZES[Math.max(0, Math.min(SIZES.length - 1, i))]; SET.sizes = SET.sizes || {}; SET.sizes[location.hostname] = n; view(); fit(); tell({ size: n, host: location.hostname });
   }
-  function fit() { [barEl, resEl].forEach(function (e) { if (e) e.style.zoom = scale(); }); if (pct) pct.textContent = size() + '%'; makeRoom(); lift(); }
-  window.addEventListener('resize', function () { fit(); cur.x = Math.min(cur.x, innerWidth - 4); cur.y = Math.min(cur.y, innerHeight - 4); drawCursor(); });
+  function fit(first) { [barEl, resEl].forEach(function (e) { if (e) e.style.zoom = scale(); }); if (pct) pct.textContent = size() + '%'; makeRoom(first); if (!first) lift(); } // first: the page has only begun, nothing of it needs a look yet
+  // the page gets another size, as for a film in full screen: the pointer stays where it is on the screen
+  window.addEventListener('resize', function () { fit(); var f = W() / (cur.w || W()); cur.w = W(); if (f !== 1) [cur, from].forEach(function (p) { if (p) { p.x *= f; p.y *= f; } }); cur.x = Math.min(cur.x, W() - 4); cur.y = Math.min(cur.y, H() - 4); drawCursor(); });
 
   // ---- the page starts below the bar, and what it pins to the top of the screen moves down
   function high() { return up || filled || !barEl ? 0 : TALL * scale(); }
-  function makeRoom() {
-    if (!barEl || onHome) return; var h = Math.round(TALL * scale()), b = document.body, still = b && (getComputedStyle(b).overflowY === 'hidden' || getComputedStyle(document.documentElement).overflowY === 'hidden');
-    if (!room) { room = el('style'); place(room); }
+  function makeRoom(first) {
+    if (!barEl || onHome) return; var h = Math.round(TALL * scale()), b = document.body, still = !first && b && (getComputedStyle(b).overflowY === 'hidden' || getComputedStyle(document.documentElement).overflowY === 'hidden');
+    if (!room) { room = el('style'); room.id = 'tvb-room'; room.__tv = 1; place(room); }
     var css = 'html{margin-top:' + h + 'px!important;position:relative!important' + (still ? ';height:calc(100% - ' + h + 'px)!important' : '') + '}'; if (room.textContent !== css) room.textContent = css;
   }
   function lift() {
@@ -47,10 +50,10 @@
     lifted = lifted.filter(function (l) { if (l.h === h && document.documentElement.contains(l.e)) return true; if (l.was) l.e.style.setProperty('top', l.was); else l.e.style.removeProperty('top'); return false; });
     if (!h) return;
     [0.03, 0.27, 0.5, 0.73, 0.97].forEach(function (x) { [0.25, 0.9].forEach(function (y) {
-      document.elementsFromPoint(x * innerWidth, y * h).forEach(function (n) {
+      document.elementsFromPoint(x * W(), y * h).forEach(function (n) {
         for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
           if (isOurs(n) || lifted.some(function (l) { return l.e === n; })) return; var c = getComputedStyle(n), p = c.position; if (p !== 'fixed' && p !== 'sticky') continue;
-          var r = n.getBoundingClientRect(), t = parseFloat(c.top); if (r.top >= h - 1 || r.height > innerHeight * 0.7 || isNaN(t)) return;
+          var r = n.getBoundingClientRect(), t = parseFloat(c.top); if (r.top >= h - 1 || r.height > H() * 0.7 || isNaN(t)) return;
           lifted.push({ e: n, was: n.style.top, h: h }); n.style.setProperty('top', t + h + 'px', 'important'); return;
         }
       });
@@ -60,9 +63,9 @@
   var scr = null, thumb = null, roller = null, rolled = {}, rollT = 0, END = 34;
   function rolls() { // what scrolls: the page, or on some sites one large box in it
     if (resEl) return res.list; var d = document.scrollingElement || document.documentElement, b = document.body, e;
-    if (d.scrollHeight > innerHeight + 8 && getComputedStyle(document.documentElement).overflowY !== 'hidden' && !(b && getComputedStyle(b).overflowY === 'hidden')) return d;
-    if (roller && document.documentElement.contains(roller) && roller.clientHeight > innerHeight / 2 && roller.scrollHeight > roller.clientHeight + 8) return roller;
-    e = targetAt(innerWidth / 2, (high() + innerHeight) / 2, false); e = e && !isFrameEl(e) && scrollable(e); return roller = e && e.clientHeight > innerHeight / 2 && e.scrollHeight > e.clientHeight + 8 ? e : null;
+    if (d.scrollHeight > H() + 8 && getComputedStyle(document.documentElement).overflowY !== 'hidden' && !(b && getComputedStyle(b).overflowY === 'hidden')) return d;
+    if (roller && document.documentElement.contains(roller) && roller.clientHeight > H() / 2 && roller.scrollHeight > roller.clientHeight + 8) return roller;
+    e = targetAt(W() / 2, (high() + H()) / 2, false); e = e && !isFrameEl(e) && scrollable(e); return roller = e && e.clientHeight > H() / 2 && e.scrollHeight > e.clientHeight + 8 ? e : null;
   }
   function drawScroll() {
     if (!barEl) return; if (!scr) {
@@ -77,13 +80,13 @@
       ['mousedown', 'mouseup', 'click'].forEach(function (n) { scr.addEventListener(n, function (e) { e.stopPropagation(); e.preventDefault(); }); });
     }
     var m = filled ? null : rolls(); var show = m ? 'block' : 'none'; if (scr.style.display !== show) scr.style.display = show; if (!m) return;
-    var s = scale(), page = m === (document.scrollingElement || document.documentElement), seen = page ? innerHeight : m.clientHeight, top = high() / s, h = innerHeight / s - top, way = h - 2 * END, size = Math.max(80, way * seen / m.scrollHeight), rest = m.scrollHeight - seen;
+    var s = scale(), page = m === (document.scrollingElement || document.documentElement), seen = page ? H() : m.clientHeight, top = high() / s, h = H() / s - top, way = h - 2 * END, size = Math.max(80, way * seen / m.scrollHeight), rest = m.scrollHeight - seen;
     rolled = { m: m, top: top, way: way, size: size, rest: rest, y: (way - size) * Math.max(0, Math.min(1, m.scrollTop / rest)) };
     var look = [s, top, h, size].join(); if (scr.__look !== look) { scr.__look = look; scr.style.zoom = s; scr.style.top = top + 'px'; scr.style.height = h + 'px'; thumb.style.height = size + 'px'; }
     handle(m.scrollTop);
   }
   function rollTo(y, grip) { var r = rolled; if (r.m) r.m.scrollTop = r.rest * Math.max(0, Math.min(1, (y / scale() - r.top - END - grip) / (r.way - r.size))); drawScroll(); }
-  function rollBy(e, y) { var r = rolled; if (!r.m) return; if (/^[az]$/.test(e.className)) { r.m.scrollTop += (e.className === 'a' ? -0.5 : 0.5) * innerHeight; drawScroll(); } else rollTo(y, r.size / 2); }
+  function rollBy(e, y) { var r = rolled; if (!r.m) return; if (/^[az]$/.test(e.className)) { r.m.scrollTop += (e.className === 'a' ? -0.5 : 0.5) * H(); drawScroll(); } else rollTo(y, r.size / 2); }
   var drawn = 0, liftGap = 200;
   function rollSoon() { if (!rollT) rollT = requestAnimationFrame(function () { // while it rolls only the handle moves; what scrolls and how far is looked up now and then
     rollT = 0; var r = rolled, t = performance.now(); if (!r.m || t - drawn > 400 || scr.style.display === 'none') { drawn = t; drawScroll(); return; } handle(r.m.scrollTop);
@@ -128,8 +131,8 @@
     barEl.appendChild(top_); barEl.appendChild(tools);
     // the pointer, and a real mouse
     barEl.addEventListener('click', function (e) { var f = e.target; while (f && f !== barEl && !(f.classList && f.classList.contains('fo'))) f = f.parentNode; e.stopPropagation(); if (f && f !== barEl) { choose(f); f.__go(); } else if (dropEl) shut(); });
-    place(barEl); keep(); drawTabs(); counted(); typed(); fit(); tellTab();
-    window.addEventListener('scroll', soon, true); [300, 1200, 3000, 6000].forEach(function (t) { setTimeout(function () { makeRoom(); lift(); }, t); });
+    place(barEl); keep(); drawTabs(); counted(); typed(); fit(true); tellTab();
+    window.addEventListener('scroll', soon, true); [300, 1200, 3000, 6000].forEach(function (t) { setTimeout(function () { requestAnimationFrame(function () { makeRoom(); lift(); }); }, t); }); // together with the engine's own look at the page
   }
   // What belongs to the bar stands at the end of <head>, which is shown for it: frameworks that take over a page
   // (React) start again from nothing when they find something strange in <html> or <body>, but not there.
@@ -137,7 +140,7 @@
   var skin = null, mine = [], seen_ = null, eye = null, tries = 0;
   function place(e) { if (mine.indexOf(e) < 0) mine.push(e); (document.head || document.documentElement).appendChild(e); }
   function keep() {
-    var h = document.head || document.documentElement; if (!h) return; if (!skin) { skin = el('style'); skin.textContent = UI_CSS; mine.unshift(skin); }
+    var h = document.head || document.documentElement; if (!h) return; if (!skin) { skin = el('style'); skin.id = 'tvb-skin'; skin.__tv = 1; skin.textContent = SET.dark ? UI_CSS + DARK_CSS : UI_CSS; mine.unshift(skin); }
     if (!eye) eye = new MutationObserver(keep); if (h !== seen_) { seen_ = h; eye.disconnect(); eye.observe(document, { childList: true }); eye.observe(document.documentElement, { childList: true }); eye.observe(h, { childList: true }); }
     if (tries > 60) return; var lost = mine.filter(function (e) { return e.parentNode !== h; }); if (!lost.length) return; tries++; lost.forEach(function (e) { h.appendChild(e); });
   }
@@ -171,7 +174,7 @@
   // ---- choosing with the arrows: the nearest thing in that direction
   function choose(e) {
     if (e === sel) return; if (!e && document.documentElement.contains(sel)) was = sel; if (sel) sel.classList.remove('on'); sel = e || null; if (!sel) return; sel.classList.add('on'); if (ptr() || mouse) { if (sel.__over) sel.__over(); return; } if (sel.__on) sel.__on();
-    if (onHome && !mouse && !barEl.contains(sel)) { var r = sel.getBoundingClientRect(), d = document.scrollingElement || document.documentElement, y = d.scrollTop; if (r.bottom + y < innerHeight - 90) d.scrollTop = 0; else if (r.bottom > innerHeight - 90) d.scrollTop = y + r.bottom - innerHeight + 90; else if (r.top < TALL + 60) d.scrollTop = y + r.top - TALL - 60; }
+    if (onHome && !mouse && !barEl.contains(sel)) { var r = sel.getBoundingClientRect(), d = document.scrollingElement || document.documentElement, y = d.scrollTop; if (r.bottom + y < H() - 90) d.scrollTop = 0; else if (r.bottom > H() - 90) d.scrollTop = y + r.bottom - H() + 90; else if (r.top < TALL + 60) d.scrollTop = y + r.top - TALL - 60; }
   }
   function zone(e) { while (e && e.getAttribute) { var z = e.getAttribute('data-zone'); if (z) return z; e = e.parentNode; } return ''; }
   function move(code) {

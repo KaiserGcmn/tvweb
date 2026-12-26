@@ -62,6 +62,16 @@
   // from item to item instead, unless the settings want the pointer there too.
   function ptr() { return cursorOn && (SET.remote === 'pointer' || !onHome && !barOn && !dropEl && !resEl); }
 
+  // ---------------------------------------------------------------- size of the window
+  // Asked for in the middle of a change, the engine first lays out the whole page, and the pointer needs it for every picture. So it
+  // is kept: view() in bar.js sets it together with the size of the page, the window says when it changes, fills() looks again.
+  var wide = 0, tall = 0;
+  function sized() { wide = innerWidth; tall = innerHeight; }
+  function checkSize() { var w = wide, h = tall; sized(); if (w !== wide || h !== tall) fit(); }
+  function W() { if (!wide) sized(); return wide; }
+  function H() { if (!wide) sized(); return tall; }
+  window.addEventListener('resize', sized, true);
+
   // ---------------------------------------------------------------- domain list
   // The whole list is one string of sorted keys: nothing has to be built up in every frame.
   var asked = Object.create(null);
@@ -310,6 +320,13 @@
     '#tvb-res .w{display:block;width:1520px;margin:0 0 34px;font-size:30px;line-height:1.45;color:#14202a}' +
     '#tvb-res .c img{width:200px;height:112px;object-fit:cover;margin-left:30px}' +
     '#tvb-res:not(.tvb-ms) .f{box-shadow:0 0 0 7px #0878b4!important}#tvb-res:not(.tvb-ms) .c.f{background:#0878b4}#tvb-res:not(.tvb-ms) .c.f .n,#tvb-res:not(.tvb-ms) .c.f .u,#tvb-res:not(.tvb-ms) .c.f .s{color:#fff}#tvb-res.tvb-ms .on{background:#e1eff7}';
+  // the dark look, only if it is chosen in the settings; what the frame is on stays as it is
+  var DARK_CSS =
+    '#tvb-bar .strip{background:#0c1217}#tvb-bar .t{color:#93a0a9}#tvb-bar .t:before{background:#18222a}#tvb-bar .t.now:before{background:#25323c}#tvb-bar .t.secret:before{background:#2b2733}#tvb-bar.tvb-ms .t.on:before{background:#34444f}' +
+    '#tvb-bar .tools{background:#25323c;box-shadow:0 2px 10px rgba(0,0,0,.5)}#tvb-bar .b{background:#364753}#tvb-bar .b,#tvb-bar .s,#tvb-bar .pct,#tvb-bar .t.now{color:#dfe5e9}#tvb-bar .b i{background:#c5d0d7;color:#16202a}' +
+    '#tvb-bar .url{background:#141c22}#tvb-bar .mag{color:#93a0a9}#tvb-bar .a{color:#dfe5e9}#tvb-bar .drop{background:#0c1217;box-shadow:0 0 0 1px #33434f,0 8px 30px rgba(0,0,0,.6)}' +
+    '#tvb-scroll{background:rgba(17,24,30,.6)}#tvb-scroll .thumb{background:#5b7482;box-shadow:0 0 0 1px rgba(0,0,0,.4)}#tvb-scroll .a:after{border-bottom-color:#8fa3af}#tvb-scroll .z:after{border-top-color:#8fa3af}' +
+    '#tvb-res,#tvb-res .top{background:#11181e}#tvb-res .t{color:#93a0a9}#tvb-res .t.now{color:#eef2f4}#tvb-res .c{background:#1d272f;box-shadow:0 1px 5px rgba(0,0,0,.4)}#tvb-res .c .n,#tvb-res .w{color:#eef2f4}#tvb-res .c .u{color:#6fb4cf}#tvb-res .c .s{color:#a9b5bd}#tvb-res.tvb-ms .on{background:#2a3944}';
   var FULL_CSS = // also in the frames of players
     'html.tvb-theater,html.tvb-theater body{overflow:hidden!important}html [data-tvb-under]:not(#tvb-a):not(#tvb-b){visibility:hidden!important;opacity:0!important;pointer-events:none!important}' +
     'html [data-tvb-under]:not(#tvb-a) *,html [data-tvb-under]:not(#tvb-a){animation-play-state:paused!important}' +
@@ -320,7 +337,7 @@
     if (!root) return false;
     if (id && document.getElementById(id)) return true;
     var s = document.createElement('style');
-    if (id) s.id = id;
+    if (id) s.id = id; s.__tv = 1; // nothing for layout.js
     s.textContent = css;
     (document.head || root).appendChild(s);
     return true;
@@ -339,27 +356,15 @@
   }
 
   // Remove ad iframes/scripts that arrive through innerHTML or the parser.
-  function sweepNode(n) {
-    if (n.nodeType !== 1) return;
-    var tag = n.tagName;
-    if ((tag === 'IFRAME' || tag === 'SCRIPT') && urlBlocked(n.getAttribute('src'))) {
-      n.remove(); report('ad ' + tag.toLowerCase());
-      return;
-    }
-    if (n.firstElementChild && n.querySelectorAll) {
-      var list = n.querySelectorAll('iframe[src],script[src]');
-      for (var i = 0; i < list.length; i++) {
-        if (urlBlocked(list[i].getAttribute('src'))) { list[i].remove(); report('ad frame'); }
-      }
-    }
+  // The engine keeps the lists of frames and scripts by itself: each one is asked about once, whatever else comes into the page.
+  var framesIn = document.getElementsByTagName('iframe'), scriptsIn = document.getElementsByTagName('script');
+  function sweep_(l, what) {
+    for (var i = l.length - 1, e, u; i >= 0; i--) { e = l[i]; u = e.getAttribute('src'); if (!u || e.__tvs === u) continue; e.__tvs = u; if (urlBlocked(u)) { e.remove(); report(what); } }
   }
   if (!disabled) {
     onRoot(function () { addStyle(HIDE_CSS, 'tvb-hide'); });
     new MutationObserver(function (muts) {
-      for (var i = 0; i < muts.length; i++) {
-        var added = muts[i].addedNodes;
-        for (var j = 0; j < added.length; j++) sweepNode(added[j]);
-      }
+      for (var i = 0; i < muts.length; i++) if (muts[i].addedNodes.length) { sweep_(framesIn, 'ad frame'); sweep_(scriptsIn, 'ad script'); return; }
     }).observe(document, { childList: true, subtree: true });
   }
 
@@ -398,8 +403,8 @@
     var z = zOf(el);
     return (z >= 1000 && fixedChain(el)) || z >= 100000 || +getComputedStyle(el).opacity < 0.05;
   }
-  function targetAt(x, y, sweep) {
-    if (!sweep) { var top_ = document.elementFromPoint(x, y); if (!top_ || !isOurs(top_)) return top_; }
+  function targetAt(x, y, sweep, top_) { // top_: what lies there, if that is known already
+    if (!sweep) { if (top_ === undefined) top_ = document.elementFromPoint(x, y); if (!top_ || !isOurs(top_)) return top_; }
     var els = document.elementsFromPoint(x, y);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -458,9 +463,10 @@
   var hoverEl = null;
   // the pointer is an arrow, a hand where something can be pressed, a line where text can be typed
   var shape = function (k) { if (k !== shaped) { shaped = k; window.top.postMessage({ tvb: 'shape', k: k }, '*'); } }, shaped = null;
-  function moveAt(x, y) {
-    if (overFilm(x, y)) { shape(pl.hot ? 'hand' : ''); hoverEl = null; return; }
-    var el = targetAt(x, y, false);
+  function moveAt(x, y, top_) {
+    if (top_ === undefined) top_ = document.elementFromPoint(x, y);
+    if (overFilm(x, y, top_)) { shape(pl.hot ? 'hand' : ''); hoverEl = null; return; }
+    var el = targetAt(x, y, false, top_);
     if (!el) return;
     if (isFrameEl(el)) { // it says itself what is under the pointer
       var fresh = hoverEl !== el; if (fresh && hoverEl) { fire(hoverEl, 'pointerout', x, y); fire(hoverEl, 'mouseout', x, y); } hoverEl = el; forward(el, 'move', x, y, fresh ? { fresh: true } : null); return;
@@ -516,9 +522,12 @@
     if (v.networkState === 0 || v.networkState === 3) { // nothing loaded yet: the site waits for a click on its own button
       var r = v.getBoundingClientRect(); clickAt(r.left + r.width / 2, r.top + r.height / 2); return;
     } try { var p = v.play(); if (p && p.catch) p.catch(noop); } catch (e) {} }
+  // Has any script made a shadow tree? Only then are they searched, which means going through the whole page
+  var shadows = document.getElementsByTagName('*').length > 5;
+  if (!asIs) ['attachShadow', 'createShadowRoot'].forEach(function (n) { var was = Element.prototype[n]; if (was) Element.prototype[n] = function () { shadows = true; return was.apply(this, arguments); }; });
   function largestVideo() {
     var vids = [].slice.call(document.getElementsByTagName('video'));
-    if (!vids.length) (function inside(root) { // players that keep the video in a shadow tree
+    if (!vids.length && shadows) (function inside(root) { // players that keep the video in a shadow tree
       [].forEach.call(root.querySelectorAll('*'), function (e) { if (e.shadowRoot) { vids.push.apply(vids, e.shadowRoot.querySelectorAll('video')); inside(e.shadowRoot); } });
     })(document);
     var best = null, bestA = 200 * 120;
@@ -808,10 +817,10 @@
 
   // An arrow key moves the pointer a small step at once; held, it glides and gets faster, like a mouse.
   var glide = { on: {}, raf: 0, since: 0, last: 0, felt: 0 }, DIR = {}; DIR[KEY.LEFT] = [-1, 0]; DIR[KEY.RIGHT] = [1, 0]; DIR[KEY.UP] = [0, -1]; DIR[KEY.DOWN] = [0, 1];
-  function pace() { return innerWidth / 1920 * ({ slow: 0.6, fast: 1.6 }[SET.cursor] || 1); }
+  function pace() { return W() / 1920 * ({ slow: 0.6, fast: 1.6 }[SET.cursor] || 1); }
   function moveCursor(code) {
     var now = performance.now(), g = glide, k = g.on[code]; byMouse(false); movedAt = Date.now(); if (k) { k.seen = now; k.again = true; return; }
-    g.on[code] = { seen: now, again: false }; if (code === KEY.UP && atBar()) { if (!rolls()) { enterBar(); return; } g.on[code].tap = now; } else shift(DIR[code][0] * 10 * pace(), DIR[code][1] * 10 * pace(), now);
+    g.on[code] = { seen: now, again: false }; if (code === KEY.UP && atBar()) { if (!below()) { enterBar(); return; } g.on[code].tap = now; } else shift(DIR[code][0] * 10 * pace(), DIR[code][1] * 10 * pace(), now);
     if (!g.raf) { g.since = g.last = now; g.raf = requestAnimationFrame(onward); }
   }
   function letGo(code) { var k = glide.on[code]; delete glide.on[code]; if (code === KEY.UP) entered = 0; if (k && k.tap && performance.now() - k.tap < 350 && !k.again) enterBar(); }
@@ -819,7 +828,7 @@
   var entered = 0;
   function edge() { return SET.remote !== 'pointer' && !onHome && !resEl && !up && !filled && barEl ? TALL * scale() : 0; }
   function atBar() { var e = edge(); return e > 0 && cur.y <= e + 3; }
-  function rolls() { var d = document.scrollingElement || document.documentElement; return d.scrollTop > 2; }
+  function below() { var d = document.scrollingElement || document.documentElement; return d.scrollTop > 2; }
   function enterBar() {
     var best = null, least = 1e9; [].forEach.call(barEl.querySelectorAll('.fo'), function (e) { var r = e.getBoundingClientRect(), far = Math.max(0, edge() - r.bottom) * 3 + Math.max(0, r.left - cur.x, cur.x - r.right); if (r.width && far < least) { least = far; best = e; } });
     glide.on = {}; entered = Date.now() + 300; openBar(); if (best) choose(best);
@@ -834,8 +843,8 @@
   }
   var pics = { n: 0, ms: 0, stuck: 0 }; // how smoothly the pointer runs, for tellSpeed()
   function shift(dx, dy, now) {
-    if (grab !== null) { if (dx) grab = null; else { cur.y = Math.max(high(), Math.min(innerHeight - 4, cur.y + dy)); rollTo(cur.y, grab); drawCursor(); return; } }
-    var nx = cur.x + dx, ny = cur.y + dy, maxX = innerWidth - 4, maxY = innerHeight - 4, minY = edge(); if (cur.y < minY) minY = 0;
+    if (grab !== null) { if (dx) grab = null; else { cur.y = Math.max(high(), Math.min(H() - 4, cur.y + dy)); rollTo(cur.y, grab); drawCursor(); return; } }
+    var nx = cur.x + dx, ny = cur.y + dy, maxX = W() - 4, maxY = H() - 4, minY = edge(); if (cur.y < minY) minY = 0;
     // Pushing against an edge scrolls whatever is under the pointer.
     var sx = nx < 0 ? nx : nx > maxX ? nx - maxX : 0, sy = ny < minY ? ny - minY : ny > maxY ? ny - maxY : 0;
     cur.x = Math.max(0, Math.min(maxX, nx)); cur.y = Math.max(minY, Math.min(maxY, ny)); if (sx || sy) scrollAt(cur.x, cur.y, sx * 1.4, sy * 1.4);
@@ -843,14 +852,14 @@
   }
   // tells the page and the bar where the pointer is
   // (as often as the TV can answer without the pointer getting stuck: never more than about a sixth of the time)
-  var gapF = 60; function feel() { var t = performance.now(); if (!onHome) moveAt(cur.x + 1, cur.y + 1); if (up || SET.hide) peek(); if (from && cur.y > TALL * scale()) from = null; overBar(); gapF = Math.max(60, Math.min(300, (performance.now() - t) * 6)); }
+  var gapF = 60; function feel() { var t = performance.now(), e = document.elementFromPoint(cur.x + 1, cur.y + 1); if (!onHome) moveAt(cur.x + 1, cur.y + 1, e); if (up || SET.hide) peek(); if (from && cur.y > TALL * scale()) from = null; overBar(e); gapF = Math.max(60, Math.min(300, (performance.now() - t) * 6)); }
   // the thing of the app's own (bar, menu, start page, results) that OK would press
   function under(t) {
     if (!t) t = document.elementFromPoint(cur.x + 1, cur.y + 1); if (!t || !onHome && !isOurs(t) || pl.box && pl.box.contains(t)) return null;
     while (t && t.nodeType === 1 && !t.__go) t = t.parentNode; return t && t.__go ? t : null;
   }
-  function overBar() {
-    var t = document.elementFromPoint(cur.x + 1, cur.y + 1), mine_ = t && under(t), k = mine_ || grab !== null ? 'hand' : t && (onHome || isOurs(t)) && !(pl.box && pl.box.contains(t)) ? '' : null; if (k !== cur.own) { cur.own = k; drawCursor(); } choose(mine_); if (scr) scr.classList.toggle('held', grab !== null || !mouse && !!t && scr.contains(t)); }
+  function overBar(t) {
+    if (t === undefined) t = document.elementFromPoint(cur.x + 1, cur.y + 1); var mine_ = t && under(t), k = mine_ || grab !== null ? 'hand' : t && (onHome || isOurs(t)) && !(pl.box && pl.box.contains(t)) ? '' : null; if (k !== cur.own) { cur.own = k; drawCursor(); } choose(mine_); if (scr) scr.classList.toggle('held', grab !== null || !mouse && !!t && scr.contains(t)); }
   var grab = null; // the scrollbar's handle taken with OK: up and down pull it, OK or any other way lets go
   var movedAt = 0, from = null; // where the pointer was before OK was held
   function jump(e) { var r = e.getBoundingClientRect(), z = barEl.contains(e) ? scale() : 1; byMouse(false); cur.x = (r.left + r.width / 2) * z; cur.y = (r.top + r.height / 2) * z; drawCursor(); overBar(); }
@@ -930,7 +939,9 @@
 
   // embedded players may use their full-screen button also where the page forgot to allow it
   function allowFull() { [].forEach.call(document.querySelectorAll('iframe:not([allowfullscreen])'), function (f) { var r = f.getBoundingClientRect(); if (r.width >= 400 && r.height >= 200) origSetAttr.call(f, 'allowfullscreen', ''); }); }
-  function fills() { tellTab(); view(); allowFull(); setTimeout(drawScroll, 0); var now = !!(theaterActive || theaterEl || document.webkitFullscreenElement); if (now !== filled) { filled = now; view(); fit(); if (barEl) barEl.classList.toggle('gone', now); drawCursor(); lift(); } }
+  function fills(e) {
+    var now = !!(theaterActive || theaterEl || document.webkitFullscreenElement), t = performance.now(); if (e === 'look' && now === filled && glide.raf && t - looked < 5000) return; looked = t; // not while the pointer is on its way
+    tellTab(); view(); if (!now) { allowFull(); setTimeout(function () { checkSize(); drawScroll(); }, 0); } else if (scr) setTimeout(drawScroll, 0); if (now !== filled) { filled = now; view(); fit(); if (barEl) barEl.classList.toggle('gone', now); drawCursor(); lift(); } }
   document.addEventListener('webkitfullscreenchange', fills);
   // The browser's own full screen hides the app's pointer. When the remote control pressed the player's button,
   // the player fills the page instead, so its buttons can still be reached; the button pressed again leaves it.
@@ -959,7 +970,7 @@
     }, t); });
     setTimeout(function () { var r = e.getBoundingClientRect(), n = document.elementFromPoint(innerWidth / 2, 12); step('after a press: ours ' + theaterActive + ', native ' + !!document.webkitFullscreenElement + ', ' + name_(e) + ' ' + [r.left, r.top, r.width, r.height].map(Math.round).join() + ' of ' + innerWidth + 'x' + innerHeight + ', at the top ' + name_(n)); }, 1800);
   }
-  setInterval(fills, 1000);
+  var looked = 0; setInterval(function () { fills('look'); }, 1000);
   // Sites move from one ending to the next (.nl, then .is) and leave the addresses of their pictures and styles behind. When the
   // old one does not answer, they are asked for where the page is now: the same name with the page's own ending.
   var goneHosts = {}, anyGone = false, came = {}; // came: hosts that have sent a picture
@@ -1135,8 +1146,8 @@
   if (!onHome) document.addEventListener('focusin', function (e) { if (!touched && isEditable(e.target) && !isOurs(e.target)) e.target.blur(); }, true);
   // the bar and the pointer come as soon as there is a body, not when a slow page is ready
   function early() {
-    if (cur.el || !document.body) return; addStyle(UI_CSS, 'tvb-ui');
-    cur.x = innerWidth / 2; cur.y = innerHeight / 2;
+    if (cur.el || !document.body) return;
+    view(); cur.x = W() / 2; cur.y = H() / 2; cur.w = W();
     cur.el = document.createElement('div');
     cur.el.id = 'tvb-cursor';
     cur.el.innerHTML =
@@ -1146,14 +1157,14 @@
       }).join('') + '<i></i>';
     shape = function (k) { if (k !== cur.kind) { cur.kind = k; drawCursor(); } };
     if (onHome && SET.remote !== 'pointer') cursorOn = false; else place(cur.el);
-    drawBar(); drawCursor();
+    drawBar(); drawCursor(); requestAnimationFrame(checkSize); // the size was worked out beforehand: see whether it is so
   }
   (function wait() { early(); if (cur.el) return; var o = new MutationObserver(function () { if (document.body) { o.disconnect(); early(); } }); o.observe(document, { childList: true, subtree: true }); })();
   onReady(function () {
     early(); if (onHome) { if (window.__home) window.__home.ready(); return; }
     // a check for newer browsers that this engine cannot pass leaves an empty page: say so
     if (isTop) setTimeout(function () { if (window._cf_chl_opt && document.body && !document.body.innerText.trim()) toast(__T('This site checks for a newer browser (Cloudflare) and does not let this TV in. Back goes to the page before.'), 15000); }, 7000);
-    view(); makeRoom(); refusal(); results(); if (!resEl) setTimeout(results, 1200);
+    view(); requestAnimationFrame(function () { makeRoom(); }); refusal(); results(); if (!resEl) setTimeout(results, 1200);
     var shown = +(lsGet('tvb-hints') || 0);
     if (shown < 3 && !resEl) {
       lsSet('tvb-hints', String(shown + 1));

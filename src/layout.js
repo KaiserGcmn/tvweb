@@ -41,11 +41,11 @@
   // ------------------------------------------------------------ parser
   function parse(css) {
     css = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--|-->/g, '');
-    var i = 0, n = css.length, mark = /[\\"'(){};]/g, m; // from one sign that matters to the next
+    var i = 0, n = css.length, mark = /[\\"'(){};]/g; // from one sign that matters to the next
     function block() {
       var items = [], b = i, d = 0, c, t;
       while (i < n) {
-        mark.lastIndex = i; m = mark.exec(css); if (!m) { i = n; break; } i = m.index;
+        mark.lastIndex = i; if (!mark.test(css)) { i = n; break; } i = mark.lastIndex - 1;
         c = css.charCodeAt(i);
         if (c === 92) i++;
         else if (c === 34 || c === 39) { t = c === 34 ? '"' : "'"; for (i++; i < n; i += 2) { var e = css.indexOf(t, i), s = css.indexOf('\\', i); if (e < 0) e = n; if (s < 0 || s > e) { i = e; break; } i = s; } }
@@ -68,6 +68,13 @@
 
   // ------------------------------------------------------------ values
   var rootPx = 16;
+  // The size of the window. Asked for in the middle of a change, the engine lays out the whole page first, so it is kept until the
+  // window says that it has another one. The page itself gets the size that is set in the bar (view() in bar.js).
+  var wide = 0, tall = 0;
+  function vw_() { if (!wide) size_(); return wide; }
+  function vh_() { if (!wide) size_(); return tall; }
+  function size_() { var o = window.__tvset, z = window === window.top && !!o && ((o.sizes || {})[location.hostname] || o.size) / 100; if (z && !doc.body && screen.width) { wide = Math.round(screen.width / z); tall = Math.round(screen.height / z); } else { wide = window.innerWidth; tall = window.innerHeight; } }
+  window.addEventListener('resize', function () { wide = window.innerWidth; tall = window.innerHeight; }, true);
   function px(expr) { // absolute length in px, or null
     var i = 0, s = expr, bad = false;
     function ws() { while (/\s/.test(s.charAt(i))) i++; }
@@ -90,8 +97,8 @@
       switch (m[3].toLowerCase()) {
         case '': case 'px': return v;
         case 'rem': case 'em': return v * rootPx;
-        case 'vw': case 'dvw': case 'svw': case 'lvw': return v * window.innerWidth / 100;
-        case 'vh': case 'dvh': case 'svh': case 'lvh': return v * window.innerHeight / 100;
+        case 'vw': case 'dvw': case 'svw': case 'lvw': return v * vw_() / 100;
+        case 'vh': case 'dvh': case 'svh': case 'lvh': return v * vh_() / 100;
         case 'ch': return v * 8; case 'pt': return v * 4 / 3;
       }
       bad = true; return 0;
@@ -236,6 +243,7 @@
   var probe = doc.createDocumentFragment(), known = {};
   function valid(s) {
     if (s.indexOf(':') < 0) return true;
+    s = s.replace(/([.#])(?:\\[0-9a-f]{1,6}\s?|\\[^0-9a-f]|[\w-]|[^\x00-\x7f])+/gi, '$1x'); // what a class is called makes no difference
     var k = known[s]; if (k !== undefined) return k;
     try { probe.querySelector(s); return (known[s] = true); } catch (e) { return (known[s] = false); }
   }
@@ -290,7 +298,7 @@
   // ------------------------------------------------------------ rules
   var want = { g: [], q: [] }, seen = {};
   function collect(k, sels) { sels.forEach(function (s) { s = s.replace(/::?(before|after|-webkit-[\w-]+|first-l\w+|selection|backdrop)\b.*$/, ''); if (!s || !valid(s)) return; if (note && !note.had[k + s]) { note.had[k + s] = 1; note[k].push(s); } wanted(k, s); }); }
-  function wanted(k, s) { if (!seen[k + s]) { seen[k + s] = 1; want[k].push(s); } }
+  function wanted(k, s) { if (!seen[k + s]) { whole = true; seen[k + s] = 1; want[k].push(s); } }
   var note = null; // what one style sheet adds, to be kept with it
   function media(q) {
     if (!/[<>]/.test(q)) return q;
@@ -302,31 +310,46 @@
     return q.replace(/\(\s*([^()<>=]+?)\s*(<=?|>=?)\s*(width|height)\s*\)/g, function (m, v, o, n) { return lim(n, flip[o].charAt(0) + '=', edge(flip[o], v)); });
   }
   // style sheets say the same thing over and over: every declaration is worked out once
-  var done_ = Object.create(null), kept = 0, keptFor = '', empty_ = 0;
+  var done_ = Object.create(null), kept = 0, keptFor = '', empty_ = 0; // empty_: the timer
+  function ready_() {
+    var k = rootPx + ' ' + vw_() + ' ' + vh_(); if (k !== keptFor || kept > 6000) { keptFor = k; kept = 0; done_ = Object.create(null); }
+    if (!empty_) empty_ = setTimeout(function () { empty_ = 0; done_ = Object.create(null); kept = 0; }, 12000); // the memory is needed for the film
+  }
   function body(items) {
-    var out = [], g = false, q = false, i, k, o; k = rootPx + ' ' + window.innerWidth + ' ' + window.innerHeight; clearTimeout(empty_); empty_ = setTimeout(function () { done_ = Object.create(null); kept = 0; }, 8000); // the memory is needed for the film
-    if (k !== keptFor || kept > 6000) { keptFor = k; kept = 0; done_ = Object.create(null); }
+    var out = [], g = false, q = false, v = false, i, k, o;
     for (i = 0; i < items.length; i++) {
       if (typeof items[i] !== 'string') continue; o = done_[items[i]]; if (!o) { o = done_[items[i]] = one(items[i]); kept++; }
-      g = g || o.g; q = q || o.q; for (k = 0; k < o.out.length; k++) out.push(o.out[k]);
+      g = g || o.g; q = q || o.q; v = v || o.v; for (k = 0; k < o.out.length; k++) out.push(o.out[k]);
     }
-    return { css: out.join(';'), g: g, q: q, list: out };
+    return { css: out.join(';'), g: g, q: q, v: v, list: out };
   }
+  // most declarations stay as they are: those without a function, a colour with four or eight digits, and one of these names
+  var PLAIN = /^(?!--|display|grid|(?:row-|column-)?gap|place-|align-|justify-|inset|mask|appearance|background-clip|overflow|translate|scale|rotate|aspect-ratio|(?:scroll-)?(?:margin|padding)-(?:i|b)[nl]|border-(?:s|e|i|bl)|(?:min-|max-)?(?:inline|block)-size)[a-z-]+\s*:(?!.*(?:stretch|\d[dsl]v[hw]))[^(#]*(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})(?![\w-])[^(#]*)*$/i;
   function one(t) {
+      if (PLAIN.test(t)) return { out: [t], g: false, q: false };
       var out = [], g = false, q = false, c = t.indexOf(':'); if (c < 1 || t.charAt(0) === '@') return { out: out };
-      var p = t.slice(0, c).trim(), v = t.slice(c + 1).trim(), imp = '';
+      var p = t.slice(0, c).trim(), v = t.slice(c + 1).trim(), imp = '', v_ = false;
       if (/!\s*important$/i.test(v)) { v = v.replace(/\s*!\s*important$/i, ''); imp = '!important'; }
       decl(p, v).forEach(function (d) {
-        if (/^--tv-(g|rg|cg|c)$/.test(d[0])) g = true; else if (d[0] === '--tv-q') q = true;
+        if (d[0].slice(0, 5) === '--tv-') { v_ = true; if (/^--tv-(g|rg|cg|c)$/.test(d[0])) g = true; else if (d[0] === '--tv-q') q = true; }
         out.push(d[0] + ':' + (d[1] || (/^--/.test(d[0]) ? ' ' : '')) + imp); // "--x: ;" is a value of its own: without the space the variable is gone, and all that uses it
       });
-      return { out: out, g: g, q: q };
+      return { out: out, g: g, q: q, v: v_ };
   }
+  // The values for grids and gaps go to marked elements only, see mark() below. All these rules get the same sign added, so their order stays
+  function isOurs_(d) { return d.charCodeAt(0) === 45 && d.slice(0, 5) === '--tv-'; }
+  function solid(s) { return !/::|:(before|after|first-l)/.test(s); }
+  function marked(s) { return s + '[data-tvz]'; }
   function rules(items, up, ctx) {
     var out = '', plain;
     if (up && (plain = body(items)).css) {
       var ok = up.filter(valid);
-      if (ok.length) { if (plain.g) collect('g', ok); if (plain.q) collect('q', ok); out += ok.join(',') + '{' + plain.css + '}'; }
+      if (ok.length) {
+        if (!plain.v) out += ok.join(',') + '{' + plain.css + '}'; else {
+          if (plain.g) collect('g', ok); if (plain.q) collect('q', ok); var ours_ = plain.list.filter(isOurs_), at = ok.filter(solid).map(marked);
+          if (ours_.length < plain.list.length) out += ok.join(',') + '{' + plain.list.filter(function (d) { return !isOurs_(d); }).join(';') + '}'; if (at.length) out += at.join(',') + '{' + ours_.join(';') + '}';
+        }
+      }
     }
     items.forEach(function (r) {
       if (typeof r === 'string') {
@@ -362,28 +385,57 @@
     return out;
   }
   function rewrite(css, flat) {
-    var ctx = { imports: '', order: [], layers: {}, props: '', flat: flat }, main = rules(parse(css), null, ctx);
+    var ctx = blank_(flat), main; ready_(); main = rules(parse(css), null, ctx); return joined(ctx, main);
+  }
+  function blank_(flat) { return { imports: '', order: [], layers: {}, props: '', flat: flat }; }
+  function joined(ctx, main) {
     return ctx.imports + (ctx.props ? '*,::before,::after{' + ctx.props + '}' : '') + ctx.order.map(function (n) { return ctx.layers[n] || ''; }).join('') + main;
   }
   window.__tvfix.rewrite = rewrite;
-  // The pages of a site mostly share their style sheets: the result is kept until the app closes
-  function kept_(css) {
-    if (css.length < 4000 || css.length > 6e5) return rewrite(css); var k, r, h = 5381, i, n = css.length, v;
-    for (i = 0; i < n; i += 3) h = Math.imul(h, 33) ^ css.charCodeAt(i); // every third sign: the length counts too, and it is only kept while the app is open
-    k = 'tvb-css ' + [n, h >>> 0, rootPx, window.innerWidth, window.innerHeight].join(' ');
-    try { v = sessionStorage.getItem(k); if (v) { i = v.indexOf('\n'); r = JSON.parse(v.slice(0, i)); r.g.forEach(function (s) { wanted('g', s); }); r.q.forEach(function (s) { wanted('q', s); }); S.kept = (S.kept || 0) + 1; return v.slice(i + 1); } } catch (e) {}
-    note = { g: [], q: [], had: {} }; try { r = rewrite(css); v = JSON.stringify({ g: note.g, q: note.q }) + '\n' + r; } finally { note = null; }
-    setTimeout(function () { try { var all = 0, i, x; for (i = 0; i < sessionStorage.length; i++) { x = sessionStorage.key(i); if (x.slice(0, 8) === 'tvb-css ') all += sessionStorage.getItem(x).length; } if (all + v.length < 1.2e6) sessionStorage.setItem(k, v); } catch (e) {} }, 3000);
-    return r;
+  // The pages of a site mostly share their style sheets. The result is kept for this visit, and by the service on the TV for the next
+  // ones: converting takes the TV up to a second, and nothing on the page moves meanwhile.
+  var STORE = 'http://127.0.0.1:8099/css?k=', shut = false;
+  function key_(css) { // null: too short to be worth it, or too long
+    var n = css.length, i, c, a = 5381, b = 52711; if (n < 4000 || n > 6e5) return null; for (i = 0; i < n; i++) { c = css.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b ^ c, 0x01000193); }
+    return [n, a >>> 0, b >>> 0, rootPx, vw_(), vh_()].join('-');
+  }
+  function unpack(v) { var i = v.indexOf('\n'), r = JSON.parse(v.slice(0, i)); r.g.forEach(function (s) { wanted('g', s); }); r.q.forEach(function (s) { wanted('q', s); }); S.kept = (S.kept || 0) + 1; return v.slice(i + 1); }
+  function visit_(k) { try { var v = sessionStorage.getItem('tvb-css ' + k); return v ? unpack(v) : null; } catch (e) { return null; } }
+  function keepCss(k, v, here) { setTimeout(function () {
+    try { var all = 0, i, x; for (i = 0; i < sessionStorage.length; i++) { x = sessionStorage.key(i); if (x.slice(0, 8) === 'tvb-css ') all += sessionStorage.getItem(x).length; } if (all + v.length < 1.2e6) sessionStorage.setItem('tvb-css ' + k, v); } catch (e) {}
+    if (!here && !shut) try { var q = new XMLHttpRequest(); q.open('POST', STORE + k); q.send(v); } catch (e) {}
+  }, 3000); }
+  function noted_(f) { var n = note = { g: [], q: [], had: {} }, r; try { r = f(); } finally { note = null; } return { n: n, r: r }; }
+  function packed_(n, r) { return JSON.stringify({ g: n.g, q: n.q }) + '\n' + r; }
+  function kept_(css) { // at once, for a style sheet that stands in the page
+    var k = key_(css), r, q, v; if (!k) return rewrite(css); r = visit_(k); if (r !== null) return r;
+    if (!shut) try { q = new XMLHttpRequest(); q.open('GET', STORE + k, false); q.send(); if (q.status === 200 && q.responseText) { v = q.responseText; r = unpack(v); keepCss(k, v, true); return r; } } catch (e) { shut = true; }
+    r = noted_(function () { return rewrite(css); }); keepCss(k, packed_(r.n, r.r)); return r.r;
+  }
+  function later_(css, cb) { // for a file of the site: asks the service first, and converts in small pieces
+    var k = key_(css), r, q; if (!k) { cb(rewrite(css)); return; } r = visit_(k); if (r !== null) { cb(r); return; }
+    function work() {
+      var items = parse(css), ctx = blank_(), main = '', i = 0, n = { g: [], q: [], had: {} }; (function go() {
+        var t = performance.now(); ready_(); note = n; try { while (i < items.length && performance.now() - t < 12) { main += rules(items.slice(i, i + 20), null, ctx); i += 20; } } finally { note = null; }
+        if (i < items.length) { setTimeout(go, 0); return; } main = joined(ctx, main); keepCss(k, packed_(n, main)); cb(main);
+      })();
+    }
+    if (shut) { work(); return; } q = new XMLHttpRequest(); q.onload = function () { var v = q.responseText, r = null; if (q.status === 200 && v) try { r = unpack(v); } catch (e) {} if (r === null) work(); else { keepCss(k, v, true); cb(r); } }; q.onerror = function () { shut = true; work(); };
+    try { q.open('GET', STORE + k); q.send(); } catch (e) { shut = true; work(); }
   }
 
   // ------------------------------------------------------------ style sheets
-  var base = null;
-  function reset() { // every element starts without grid values, so they are not inherited
-    if (base || !doc.documentElement) return; base = doc.createElement('style'); base.__tv = 1;
-    base.textContent = 'head,script,style,template,link,meta,title{display:none!important}*{--tv-g:0;--tv-c:none;--tv-r:none;--tv-a:none;--tv-cg:0;--tv-rg:0;--tv-f:row;--tv-ac:auto;--tv-ar:auto;--tv-cs:auto;--tv-ce:auto;--tv-rs:auto;--tv-re:auto;--tv-n:none;--tv-ji:normal;--tv-js:auto;--tv-q:auto}';
-    var h = doc.head || doc.documentElement; h.insertBefore(base, h.firstChild);
+  var base = null, START = { g: '0', c: 'none', r: 'none', a: 'none', cg: '0', rg: '0', f: 'row', ac: 'auto', ar: 'auto', cs: 'auto', ce: 'auto', rs: 'auto', re: 'auto', n: 'none', ji: 'normal', js: 'auto', q: 'auto' }, used_ = { g: 1 }, more = false;
+  // An element that is measured starts without grid values, so that it inherits none. Such values make it dear for the engine to work
+  // out the styles, at every change of the page: only the elements that are measured get them, and only those that the page uses.
+  function reset() {
+    if (!doc.documentElement || base && !more) return; var fresh = !base, t = ''; more = false; for (var k in used_) t += '--tv-' + k + ':' + START[k] + ';';
+    if (fresh) { base = doc.createElement('style'); base.__tv = 1; } base.textContent = 'head,script,style,template,link,meta,title{display:none!important}[data-tvz]{' + t + '}';
+    if (fresh) { var h = doc.head || doc.documentElement; h.insertBefore(base, h.firstChild); }
   }
+  function uses(css) { var re = /--tv-([a-z]+):/g, m; while ((m = re.exec(css))) if (START[m[1]] && !used_[m[1]]) { used_[m[1]] = 1; more = true; } reset(); }
+  function mark(e) { if (!e.hasAttribute('data-tvz')) e.setAttribute('data-tvz', ''); }
+  function var_(cs, k) { return used_[k] ? cs.getPropertyValue('--tv-' + k) : START[k]; }
   function absolute(css, from) {
     return css.replace(/url\(\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|([^)"']*))\s*\)/gi, function (m, a, b, c) { var u = (a || b || c || '').trim(); if (!u || /^(data:|https?:|\/\/|#|blob:)/i.test(u)) return m; try { return 'url("' + new URL(u, from).href + '")'; } catch (e) { return m; } })
       .replace(/@import\s+(["'])([^"']+)\1/gi, function (m, q, u) { try { return '@import "' + new URL(u, from).href + '"'; } catch (e) { return m; } });
@@ -391,7 +443,7 @@
   function doStyle(st) {
     if (st.__tv === st.textContent || st.__tv === 1) return;
     var t = st.textContent; if (!t || t.length > 3e6 || !NEED.test(t)) { st.__tv = t; return; }
-    try { reset(); var r = kept_(t); st.textContent = r; if (!st.sheet && st.parentNode) { st.textContent = t; st.__tv = t; S.refused = (S.refused || 0) + 1; return; } st.__tv = st.textContent; S.sheets++; plan(); } catch (e) { st.__tv = t; S.error = String(e); }
+    try { var r = kept_(t); uses(r); st.textContent = r; if (!st.sheet && st.parentNode) { st.textContent = t; st.__tv = t; S.refused = (S.refused || 0) + 1; return; } st.__tv = st.textContent; S.sheets++; whole = true; plan(); } catch (e) { st.__tv = t; S.error = String(e); }
   }
   function doLink(l) {
     if (l.__tv || !/(^|\s)stylesheet(\s|$)/i.test(l.rel) || !l.href) return;
@@ -399,24 +451,24 @@
     function done() {
       var t = x.responseText; if (x.status && x.status !== 200 || !t) { S.blocked++; return; }
       if (t.length > 3e6 || !NEED.test(t)) return;
-      try {
-        reset(); var st = doc.createElement('style'); st.__tv = 1; st.textContent = kept_(absolute(t, href)); st.media = l.media; st.__from = l; l.__to = st;
-        if (l.parentNode) { l.parentNode.insertBefore(st, l.nextSibling); if (!st.sheet || !st.sheet.cssRules.length) { l.parentNode.removeChild(st); l.__to = null; S.refused = (S.refused || 0) + 1; return; } if (l.sheet) l.sheet.disabled = true; l.disabled = true; l.addEventListener('load', function () { if (l.sheet) l.sheet.disabled = true; }); }
-        S.sheets++; plan();
-      } catch (e) { S.error = String(e); }
+      later_(absolute(t, href), function (r) {
+        if (l.href !== href) return; // the page has put another one in its place
+        try {
+          var st = doc.createElement('style'); uses(r); st.__tv = 1; st.textContent = r; st.media = l.media; st.__from = l; l.__to = st;
+          if (l.parentNode) { l.parentNode.insertBefore(st, l.nextSibling); if (!st.sheet || !st.sheet.cssRules.length) { l.parentNode.removeChild(st); l.__to = null; S.refused = (S.refused || 0) + 1; return; } if (l.sheet) l.sheet.disabled = true; l.disabled = true; l.addEventListener('load', function () { if (l.sheet) l.sheet.disabled = true; }); }
+          S.sheets++; whole = true; plan();
+        } catch (e) { S.error = String(e); }
+      });
     }
     x.onload = done; x.onerror = function () { S.blocked++; };
     try { x.open('GET', href); x.send(); } catch (e) { S.blocked++; }
   }
-  function look(n) {
-    if (n.nodeType !== 1) { if (n.nodeType === 3 && n.parentNode && n.parentNode.tagName === 'STYLE') doStyle(n.parentNode); return; }
-    if (n.tagName === 'STYLE') doStyle(n); else if (n.tagName === 'LINK') doLink(n);
-    else if (n.firstElementChild) { var l = n.querySelectorAll('style,link[rel~="stylesheet"]'); for (var i = 0; i < l.length; i++) look(l[i]); }
-  }
+  var styles_ = doc.getElementsByTagName('style'), links_ = doc.getElementsByTagName('link'); // the engine keeps these lists up to date by itself
+  function look() { var i, e; for (i = 0; (e = styles_[i]); i++) if (e.__tv === undefined) doStyle(e); for (i = 0; (e = links_[i]); i++) if (!e.__tv) doLink(e); }
   var insert = CSSStyleSheet.prototype.insertRule;
   CSSStyleSheet.prototype.insertRule = function (r, i) {
     if (typeof r === 'string' && NEED.test(r) && !/^@(import|font-face|namespace)/.test(r)) {
-      try { reset(); var t = rewrite(r, true); if (t) { plan(); return insert.call(this, '@media all{' + t + '}', i || 0); } return insert.call(this, '@media not all{}', i || 0); } catch (e) {}
+      try { var t = rewrite(r, true); uses(t); if (t) { whole = true; plan(); return insert.call(this, '@media all{' + t + '}', i || 0); } return insert.call(this, '@media not all{}', i || 0); } catch (e) {}
     }
     return insert.call(this, r, i || 0);
   };
@@ -459,10 +511,11 @@
     if (b !== null) return { at: Math.max(0, b - 1 - (sp || 1)), span: sp || 1 };
     return { at: null, span: sp || 1 };
   }
+  var wrote = 0, byHand = false; // how much the pass has changed; cells that are placed by hand
   function set(el, o) { // our own inline styles; what is not named any more is taken away
-    var old = el.__tvs || {}, k; for (k in old) if (!(k in o)) el.style.removeProperty(k);
-    for (k in o) if (old[k] !== o[k]) el.style.setProperty(k, o[k], 'important');
-    el.__tvs = o;
+    var old = el.__tvs || {}, k, was = wrote; for (k in old) if (!(k in o)) { wrote++; el.style.removeProperty(k); }
+    for (k in o) if (old[k] !== o[k]) { wrote++; el.style.setProperty(k, o[k], 'important'); }
+    el.__tvs = o; if (wrote !== was && !byHand) within(el); // what holds it may get another size
   }
   function kidsOf(el) {
     var out = [], c = el.firstElementChild, s; for (; c; c = c.nextElementSibling) {
@@ -482,13 +535,13 @@
   }
   function R(x) { return Math.round(x * 100) / 100; }
   function grid(el, cs, jobs) {
-    var get = function (n) { return cs.getPropertyValue('--tv-' + n).trim(); };
-    var w = el.clientWidth - num(cs.paddingLeft) - num(cs.paddingRight), kids = kidsOf(el); if (!kids.length) return;
+    var get = function (n) { return var_(cs, n).trim(); };
+    var w = el.clientWidth - num(cs.paddingLeft) - num(cs.paddingRight), kids = kidsOf(el); if (!kids.length) return; kids.forEach(function (k) { mark(k.el); });
     var cg = len(get('cg'), w), rg = len(get('rg'), w), ar = areas(get('a')), T = tracks(get('c'), w, cg, kids.length), rowT = tracks(get('r'), 0, rg, 0);
     var flow = get('f'), ji = get('ji'), colflow = /column/.test(flow), i, x, y;
     if (!T.length && ar) for (i = 0; i < ar['\u0000'].cols; i++) T.push({ fr: 1, px: 0 });
     kids.forEach(function (k) {
-      var n = k.s.getPropertyValue('--tv-n').trim(), g = function (p) { return k.s.getPropertyValue('--tv-' + p); }; k.m = margins(k);
+      var n = var_(k.s, 'n').trim(), g = function (p) { return var_(k.s, p); }; k.m = margins(k);
       if (ar && ar[n]) { k.c = { at: ar[n].c, span: ar[n].cs }; k.r = { at: ar[n].r, span: ar[n].rs }; } else { k.c = line(g('cs'), g('ce'), T.length); k.r = line(g('rs'), g('re'), rowT.length); }
       k.js = g('js').trim(); if (!k.js || k.js === 'auto') k.js = ji;
     });
@@ -534,10 +587,11 @@
       });
       return;
     }
-    // widths of the columns
+    if (autos) jobs.auto.push({ kids: kids.filter(function (k) { return k.c.span === 1 && T[k.x].auto; }), then: widths }); else widths();
+    function widths() {
     var left = Math.max(0, w - fixed - cg * (n - 1)), W = T.map(function (t) { return t.px; });
     if (autos) {
-      T.forEach(function (t, x) { if (!t.auto) return; var m = 0; kids.forEach(function (k) { if (k.x === x && k.c.span === 1) { var q = k.el.style.cssText; k.el.style.setProperty('position', 'absolute', 'important'); k.el.style.setProperty('width', 'auto', 'important'); k.el.style.setProperty('flex', '0 0 auto', 'important'); m = Math.max(m, k.el.offsetWidth + 1); k.el.style.cssText = q; } }); W[x] = m; });
+      T.forEach(function (t, x) { if (!t.auto) return; var m = 0; kids.forEach(function (k) { if (k.x === x && k.c.span === 1) m = Math.max(m, k.wide); }); W[x] = m; });
       var sum = 0; T.forEach(function (t, x) { if (t.auto) sum += W[x]; });
       if (sum > left) T.forEach(function (t, x) { if (t.auto) W[x] *= left / sum; }); else if (!fr) T.forEach(function (t, x) { if (t.auto) W[x] += (left - sum) / autos; });
       left = Math.max(0, left - Math.min(sum, left));
@@ -558,27 +612,32 @@
       });
       return;
     }
-    jobs.late.push(function () { // cells over several rows or out of order: measured, then placed
-      var H = [], autoR = tracks(get('ar'), 0, 0, 0)[0], i;
-      set(el, { display: 'block', position: cs.position === 'static' ? 'relative' : cs.position });
+    // cells over several rows or out of order: measured, then placed
+    var H = [], Y = [0], autoR = tracks(get('ar'), 0, 0, 0)[0], place = cs.position, pl, pt, more_;
+    var before = [el].concat(kids.map(function (k) { return k.el; })).map(function (e) { return [e, JSON.stringify(e.__tvs)]; }), count_;
+    jobs.late.push([function () {
+      count_ = wrote; byHand = true; set(el, { display: 'block', position: place === 'static' ? 'relative' : place });
       kids.forEach(function (k) { set(k.el, merge({ position: 'absolute', width: R(Math.max(0, span(k) - (k.m.al ? 0 : k.m.l) - (k.m.ar ? 0 : k.m.r))) + 'px', 'max-width': 'none' })); });
+    }, function () {
       for (i = 0; i < rows; i++) H[i] = rowT[i] && rowT[i].px || !rowT[i] && autoR && (autoR.px || autoR.min) || 0;
-      kids.forEach(function (k) { k.h = k.el.offsetHeight + (k.m.at ? 0 : k.m.t) + k.m.b; });
+      kids.forEach(function (k) { k.h = k.el.offsetHeight + (k.m.at ? 0 : k.m.t) + k.m.b; k.as = k.s.alignSelf; });
       kids.forEach(function (k) { if (k.r.span === 1 && !(rowT[k.y] && rowT[k.y].px)) H[k.y] = Math.max(H[k.y], k.h); });
       kids.forEach(function (k) { if (k.r.span < 2) return; var s = rg * (k.r.span - 1), j; for (j = 0; j < k.r.span; j++) s += H[k.y + j]; if (k.h > s) for (j = 0; j < k.r.span; j++) H[k.y + j] += (k.h - s) / k.r.span; });
-      var Y = [0]; for (i = 0; i < rows; i++) Y.push(Y[i] + H[i] + rg);
-      var pl = num(cs.paddingLeft), pt = num(cs.paddingTop);
+      for (i = 0; i < rows; i++) Y.push(Y[i] + H[i] + rg);
+      pl = num(cs.paddingLeft); pt = num(cs.paddingTop); more_ = cs.boxSizing === 'border-box' ? pt + num(cs.paddingBottom) + num(cs.borderTopWidth) + num(cs.borderBottomWidth) : 0;
+    }, function () {
       kids.forEach(function (k) {
-        var h = Y[k.y + k.r.span] - Y[k.y] - rg, o = merge(k.el.__tvs), as = k.s.alignSelf; if (!as || as === 'auto' || as === 'normal') as = ai; o.left = R(pl + X[k.x]) + 'px'; o.top = R(pt + Y[k.y] + (/center/.test(as) ? (h - k.h) / 2 : /end/.test(as) ? h - k.h : 0)) + 'px';
+        var h = Y[k.y + k.r.span] - Y[k.y] - rg, o = merge(k.el.__tvs), as = k.as; if (!as || as === 'auto' || as === 'normal') as = ai; o.left = R(pl + X[k.x]) + 'px'; o.top = R(pt + Y[k.y] + (/center/.test(as) ? (h - k.h) / 2 : /end/.test(as) ? h - k.h : 0)) + 'px';
         if (/stretch|normal/.test(as)) o.height = R(h - (k.m.at ? 0 : k.m.t) - k.m.b) + 'px'; set(k.el, o);
       });
-      var o = el.__tvs, all = {}, q; for (q in o) all[q] = o[q]; q = Y[rows] - rg; all['min-height'] = R(q + (cs.boxSizing === 'border-box' ? pt + num(cs.paddingBottom) + num(cs.borderTopWidth) + num(cs.borderBottomWidth) : 0)) + 'px'; set(el, all); S.late = (S.late || 0) + 1;
-    });
+      var o = el.__tvs, all = {}, q; for (q in o) all[q] = o[q]; q = Y[rows] - rg; all['min-height'] = R(q + more_) + 'px'; set(el, all); S.late = (S.late || 0) + 1; S.placed = true; if (before.every(function (b) { return b[1] === JSON.stringify(b[0].__tvs); })) wrote = count_; else within(el); byHand = false;
+    }]);
+    }
   }
   function text_(n, way) { n = n[way]; while (n && (n.nodeType === 8 || n.nodeType === 3 && !/\S/.test(n.data))) n = n[way]; return !!n && n.nodeType === 3; }
   function gaps(el, cs, jobs) {
-    var w = el.clientWidth, cg = len(cs.getPropertyValue('--tv-cg'), w), rg = len(cs.getPropertyValue('--tv-rg'), w); if (!cg && !rg && !el.__tvgap) return;
-    el.__tvgap = 1; var kids = kidsOf(el), col = /^column/.test(cs.flexDirection), rev = /reverse/.test(cs.flexDirection), wrap = cs.flexWrap !== 'nowrap', g = col ? rg : cg; S.gaps++;
+    var w = el.__tvw, cg = var_(cs, 'cg'), rg = var_(cs, 'rg'), pc = /%/.test(cg + rg); cg = len(cg, w); rg = len(rg, w); if (!pc) el.__tvfree = true; if (!cg && !rg && !el.__tvgap) return;
+    el.__tvgap = 1; var kids = kidsOf(el), col = /^column/.test(cs.flexDirection), rev = /reverse/.test(cs.flexDirection), wrap = cs.flexWrap !== 'nowrap', g = col ? rg : cg; S.gaps++; if (wrap && !col) el.__tvfree = false;
     var text = !rev && g && [].some.call(el.childNodes, function (n) { return n.nodeType === 3 && /\S/.test(n.data); }); // bare words take part as well, such as those behind an icon
     if (kids.length < 2 && !el.__tvk && !(text && kids.length)) return; el.__tvk = 1;
     var inside = w - num(cs.paddingLeft) - num(cs.paddingRight), sum = 0, row = 0, first = true;
@@ -597,58 +656,148 @@
       jobs.push([k.el, o]);
     });
   }
-  function ratio(el, cs, jobs) {
+  function ratio(el, cs, put) {
     var full = doc.webkitFullscreenElement; if (full && (el === full || !full.contains(el)) || doc.documentElement.classList.contains('tvb-theater')) return; // its size in full screen is not the one it has in the page
-    var m = /([\d.]+)\s*(?:\/\s*([\d.]+))?/.exec(cs.getPropertyValue('--tv-q')); if (!m) return; var r = m[1] / (m[2] || 1), w = el.offsetWidth, h; if (!r || !w || cs.display === 'inline') return;
+    var m = /([\d.]+)\s*(?:\/\s*([\d.]+))?/.exec(var_(cs, 'q')); if (!m) return; var r = m[1] / (m[2] || 1), w = el.offsetWidth, h; el.__tvsz = epoch + ' ' + w + ' ' + el.offsetHeight; if (!r || !w || cs.display === 'inline') return;
     h = w / r; if (el.__tvq && Math.abs(el.__tvq - h) < 1) return; if (/^(IMG|VIDEO)$/.test(el.tagName) && cs.objectFit === 'fill' && el.naturalWidth) return;
     var now = el.offsetHeight; if (!el.__tvq && now > h + 1 && el.childElementCount) return; if (!el.__tvq && Math.abs(now - h) < 1) return;
-    el.__tvq = h; el.style.setProperty('height', R(h) + 'px', 'important');
+    put.push([el, h]);
   }
   function inline() {
     var l = doc.querySelectorAll(INL), i, t, st; for (i = 0; i < l.length; i++) {
-      t = l[i].getAttribute('style'); if (l[i].__tvi === t || !NEED.test(t)) continue; reset();
-      st = l[i].style; body(parse(t)).list.forEach(function (d) { var c = d.indexOf(':'), v = d.slice(c + 1), im = /!important$/.test(v); if (c > 0) st.setProperty(d.slice(0, c), v.replace(/!important$/, ''), im ? 'important' : ''); });
-      l[i].__tvi = l[i].getAttribute('style'); if (/--tv-/.test(l[i].__tvi)) l[i].setAttribute('data-tvi', '');
+      t = l[i].getAttribute('style'); if (l[i].__tvi === t || !NEED.test(t)) continue;
+      st = l[i].style; ready_(); var b_ = body(parse(t)); uses(b_.css); b_.list.forEach(function (d) { var c = d.indexOf(':'), v = d.slice(c + 1), im = /!important$/.test(v); if (c > 0) st.setProperty(d.slice(0, c), v.replace(/!important$/, ''), im ? 'important' : ''); });
+      touched(l[i].parentElement); l[i].__tvi = l[i].getAttribute('style'); if (/--tv-/.test(l[i].__tvi)) l[i].setAttribute('data-tvi', '');
     }
   }
-  function query(k) { var s = want[k], out = [], i, l, j, uniq = []; s = s.concat('[data-tvi]'); for (i = 0; i < s.length; i += 400) { try { l = doc.querySelectorAll(s.slice(i, i + 400).join(',')); } catch (e) { continue; } for (j = 0; j < l.length; j++) if (!l[j].__tvp) { l[j].__tvp = 1; uniq.push(l[j]); } } uniq.forEach(function (e) { e.__tvp = 0; }); if (s.length > 400) uniq.sort(function (a, b) { return a.compareDocumentPosition(b) & 4 ? -1 : 1; }); return out.concat(uniq); }
+  // ---- what has changed since the last pass. What is worked out for a grid holds until something changes in it or around it, or its
+  // width does. "whole": everything is looked at again, because of a new style sheet, another size, or some time after the last change.
+  var scopes = [], whole = true, epoch = 1, found = null;
+  function touched(e) {
+    if (whole) return; if (!e || e.nodeType !== 1 || e === doc.documentElement || e === doc.body) { whole = true; return; }
+    if (scopes.indexOf(e) < 0) scopes.push(e); if (scopes.length > 40) { whole = true; return; } within(e);
+  }
+  function within(e) { for (; e; e = e.parentElement) if (e.__tvok) e.__tvok = 0; }
+  function known_(e) { return e.__tvok === epoch && (e.__tvfree || e.clientWidth === e.__tvw); }
+  function keep_(e, free) { e.__tvok = epoch; e.__tvfree = free; if (!free) e.__tvw = e.clientWidth; }
+
+  // ---- which elements the collected selectors fit. The engine tries every selector at every element. That is quick for a few of them,
+  // but some sites have hundreds: then an element is only looked at if it has a class, an id or a tag that the last part of one asks for.
+  var shelf = null, LOW = doc.compatMode === 'BackCompat';
+  function part_(s) { // -> ['c' | 'i' | 't', name], or null if it asks for none of these
+    var t = s.slice(cut_(s)), i = 0, m, tag = null, id = null, c; if ((m = /^[a-z][\w-]*/i.exec(t))) { tag = m[0].toLowerCase(); i = tag.length; } else if (t.charAt(0) === '*') i = 1;
+    while (i < t.length) {
+      c = t.charAt(i);
+      if (c === '.' || c === '#') {
+        m = /^(?:[\w-]|[^\x00-\x7f]|\\[0-9a-f]{1,6}\s?|\\[^0-9a-f])+/i.exec(t.slice(i + 1)); if (!m) return null; i += 1 + m[0].length;
+        m = m[0].replace(/\\(?:([0-9a-f]{1,6})\s?|([\s\S]))/gi, function (x, h, y) { return h ? String.fromCodePoint(parseInt(h, 16)) : y; }); if (LOW) m = m.toLowerCase(); if (c === '.') return ['c', m]; id = id || m;
+      } else if (c === ':') { m = /^::?[\w-]+/.exec(t.slice(i)); if (!m) return null; i += m[0].length; if (t.charAt(i) === '(') { i = closing(t, i) + 1; if (!i) return null; } }
+      else if (c === '[') { m = /^\[(?:[^\]"']|"[^"]*"|'[^']*')*\]/.exec(t.slice(i)); if (!m) return null; i += m[0].length; }
+      else return null;
+    }
+    return id ? ['i', id] : tag ? ['t', tag] : null;
+  }
+  function shelve() {
+    var n = want.g.length + want.q.length, x = shelf; if (x && x.n === n) return x; x = shelf = { n: n, c: Object.create(null), i: Object.create(null), t: Object.create(null), rest: { g: ['[data-tvi]'], q: ['[data-tvi]'] }, by: Object.create(null), ids: false, tags: false };
+    ['g', 'q'].forEach(function (k) { want[k].forEach(function (s) { var p = part_(s), o; if (!p) { x.rest[k].push(s); return; } if (p[0] === 'i') x.ids = true; else if (p[0] === 't') x.tags = true; o = x[p[0]][p[1]] = x[p[0]][p[1]] || { g: [], q: [] }; o[k].push(s); if (p[0] === 'c' && /^\.(?:[\w-]|\\[^0-9a-f])+$/i.test(s)) o[k + '1'] = true; }); });
+    return x;
+  }
+  function find() {
+    if (whole || !found) { found = search(null); epoch++; } else if (scopes.length) {
+      var s = scopes.filter(function (e) { return doc.documentElement.contains(e) && !scopes.some(function (o) { return o !== e && o.contains(e); }); }), more_ = s.map(search);
+      ['g', 'q'].forEach(function (k) { found[k] = found[k].filter(function (e) { return doc.documentElement.contains(e) && !s.some(function (o) { return o.contains(e); }); }); more_.forEach(function (m) { m[k].forEach(function (e) { e.__tvok = 0; e.__tvsz = ''; }); found[k] = found[k].concat(m[k]); }); });
+    }
+    scopes = []; full = whole; whole = false; return found;
+  }
+  var full = true;
+  function search(root) { // { g: grids and gaps, q: shapes }, in the order of the page; root: only this element and what is in it
+    var out = { g: [], q: [] }, x, all, i, e, c, l, seen_, from = root || doc; function one_(k) { var s = want[k].concat('[data-tvi]'), l; if (s.length > 1 || k === 'g') { try { l = [].slice.call(from.querySelectorAll(s.join(','))); if (root && root.matches(s.join(','))) l.unshift(root); } catch (y) { l = []; s.forEach(function (z) { try { l.push.apply(l, from.querySelectorAll(z)); if (root && root.matches(z)) l.push(root); } catch (y2) {} }); l = tidy(l); } out[k] = l; } }
+    function tidy(l) { l = l.filter(function (n) { if (n.__tvp) return false; return n.__tvp = 1; }); l.forEach(function (n) { n.__tvp = 0; }); return l.sort(function (a, b) { return a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1; }); }
+    if (want.g.length + want.q.length < 80) { one_('g'); one_('q'); return out; }
+    x = shelve(); all = from.getElementsByTagName('*');
+    function test(l) { if (l.g.length && (seen_ & 1) === 0 && (l.g1 || e.matches(l.gs || (l.gs = l.g.join(','))))) { seen_ |= 1; out.g.push(e); } if (l.q.length && (seen_ & 2) === 0 && (l.q1 || e.matches(l.qs || (l.qs = l.q.join(','))))) { seen_ |= 2; out.q.push(e); } }
+    try {
+      for (i = root ? -1 : 0; (e = i < 0 ? root : all[i]); i++) {
+        seen_ = 0; c = e.getAttribute('class');
+        if (c) { l = x.by[c]; if (l === undefined) { l = null; (LOW ? c.toLowerCase() : c).split(/\s+/).forEach(function (n) { var o = x.c[n]; if (o) l = l ? { g: l.g.concat(o.g), q: l.q.concat(o.q), g1: l.g1 || o.g1, q1: l.q1 || o.q1 } : { g: o.g, q: o.q, g1: o.g1, q1: o.q1 }; }); x.by[c] = l; } if (l) test(l); }
+        if (x.ids && e.id && (l = x.i[LOW ? e.id.toLowerCase() : e.id])) test(l); if (x.tags && (l = x.t[e.localName])) test(l);
+      }
+      ['g', 'q'].forEach(function (k) { if (k === 'q' && !want.q.length) return; l = [].slice.call(from.querySelectorAll(x.rest[k].join(','))); if (root && root.matches(x.rest[k].join(','))) l.push(root); if (l.length) out[k] = tidy(out[k].concat(l)); });
+    } catch (y) { one_('g'); one_('q'); }
+    return out;
+  }
+  // from the outside in: what an inner one gets depends on the outer one. mark: the name of the note on the elements
+  function levels(list, mark) {
+    var l = [], i, d, p; for (i = 0; i < list.length; i++) { d = 0; for (p = list[i].parentNode; p; p = p.parentNode) if (p[mark]) d++; list[i][mark] = 1; (l[d] = l[d] || []).push(list[i]); } return l.filter(Boolean);
+  }
+  // Everything on one level is measured first and written then: the engine lays out the page once for all of them instead of once for
+  // each. While the page comes in this is done in one go. Later it pauses every few milliseconds, so that the pointer does not get stuck.
+  var steps = [], began = 0, spent = 0, settled = false, wholeAt = -1e9;
   function pass() {
-    timer = 0; if (!doc.body) { plan(); return; } var t0 = performance.now(), again = 0; S.grids = S.gaps = S.late = 0;
-    rootPx = num(getComputedStyle(doc.documentElement).fontSize) || 16; inline();
-    var l = doc.querySelectorAll('link'), i, list; for (i = 0; i < l.length; i++) if (l[i].__to && l[i].__to.media !== l[i].media) l[i].__to.media = l[i].media;
-    if (base) {
-      list = query('g');
-      // from the outside in: the width of an inner grid depends on the outer one
-      var levels = {}, order = []; list.forEach(function (e) { var d = 0, p = e.parentNode; while (p) { if (p.__tvl) d++; p = p.parentNode; } e.__tvl = 1; if (!levels[d]) { levels[d] = []; order.push(d); } levels[d].push(e); });
-      order.sort(function (a, b) { return a - b; });
-      order.forEach(function (d) { var jobs = []; jobs.late = []; levels[d].forEach(function (e) { var cs = getComputedStyle(e), g = cs.getPropertyValue('--tv-g').trim(); if (cs.display.indexOf('flex') < 0 && !(e.__tvs && e.__tvs.display)) return; if (g === '1') grid(e, cs, jobs); else gaps(e, cs, jobs); }); jobs.forEach(function (j) { set(j[0], j[1]); }); jobs.late.forEach(function (f) { f(); }); });
-      if (want.q.length) query('q').forEach(function (e) { ratio(e, getComputedStyle(e)); });
-    }
-    last = performance.now() - t0; S.passes++; S.ms = Math.round(S.ms + last); S.last = Math.round(last);
+    timer = 0; if (!doc.body) { plan(); return; } began = wrote; spent = 0; S.late = 0; if (performance.now() - wholeAt > 4000) whole = true; steps = []; if (whole) { wholeAt = performance.now(); S.grids = S.gaps = 0; }
+    function marks() { find(); found.g.forEach(mark); found.q.forEach(mark); }
+    if (base) steps.push(marks);
+    steps.push(function () {
+      var was = rootPx; rootPx = num(getComputedStyle(doc.documentElement).fontSize) || 16; if (was !== rootPx) whole = true; inline();
+      for (var i = 0, l; (l = links_[i]); i++) if (l.__to && l.__to.media !== l.media) l.__to.media = l.media;
+      if (!base) return; if (whole || scopes.length) marks();
+      var todo = []; levels(found.g.filter(function (e) { return !known_(e); }), '__tvl').forEach(function (l) { todo = todo.concat(level(l)); });
+      if (found.q.length) levels(found.q, '__tvr').forEach(function (l) { todo.push(function () { shapes(l); }); }); steps = todo.concat(steps);
+    });
+    walk();
   }
-  var timer = 0, last = 0, due = 0;
-  function plan(soon) { // soon: true = at once, 'late' = something changed that hardly matters
-    var w = soon === true ? 30 : soon === 'late' ? 2500 : Math.max(120, Math.min(4000, last * 8)), t = performance.now() + w; if (timer && t >= due - 20) return; clearTimeout(timer); due = t; timer = setTimeout(pass, w);
+  function walk() {
+    timer = 0; var t0 = performance.now(), t; while (steps.length) { try { steps.shift()(); } catch (e) { S.error = String(e); steps = []; } t = performance.now() - t0; if (t > (settled ? 10 : 60) && steps.length) { spent += t; timer = setTimeout(walk, 4); due = 0; return; } }
+    last = spent + performance.now() - t0; over = performance.now(); S.passes++; S.ms = Math.round(S.ms + last); S.last = Math.round(last); S.wrote = wrote - began; fruitless = S.wrote ? 0 : fruitless + 1; if (still) { still = false; calm = S.wrote ? 2500 : Math.min(60000, calm * 2); } if (missed) { missed = false; plan(); } else if (!full) plan('late'); // once more for everything, when it is quiet
   }
+  function level(l) {
+    var jobs = [], w = [], out = [], i; jobs.late = []; jobs.auto = [];
+    function read(e) { var cs = getComputedStyle(e); if (cs.display.indexOf('flex') < 0 && !(e.__tvs && e.__tvs.display)) { keep_(e, true); return; } keep_(e, false); if (var_(cs, 'g').trim() === '1') grid(e, cs, jobs); else gaps(e, cs, jobs); }
+    for (i = 0; i < l.length; i += 60) (function (some) { out.push(function () { some.forEach(read); }); })(l.slice(i, i + 60));
+    out.push(function () {
+      jobs.auto.forEach(function (a) { w = w.concat(a.kids); });
+      w.forEach(function (k) { var s = k.el.style; k.was = s.cssText; s.setProperty('position', 'absolute', 'important'); s.setProperty('width', 'auto', 'important'); s.setProperty('flex', '0 0 auto', 'important'); });
+      w.forEach(function (k) { k.wide = k.el.offsetWidth + 1; }); w.forEach(function (k) { k.el.style.cssText = k.was; }); jobs.auto.forEach(function (a) { a.then(); });
+      jobs.forEach(function (j) { set(j[0], j[1]); }); [0, 1, 2].forEach(function (n) { jobs.late.forEach(function (f) { f[n](); }); });
+    }); return out;
+  }
+  function shapes(l) { var put = []; l.forEach(function (e) { if (e.__tvsz !== epoch + ' ' + e.offsetWidth + ' ' + e.offsetHeight) ratio(e, getComputedStyle(e), put); }); put.forEach(function (p) { wrote++; within(p[0]); p[0].__tvq = p[1]; p[0].style.setProperty('height', R(p[1]) + 'px', 'important'); }); }
+
+  var timer = 0, last = 0, due = 0, over = -1e9, calm = 2500, slow = false, fruitless = 0, missed = false, still = false;
+  function plan(soon) { // soon: true = at once, 'late' = something changed that hardly matters: a look at it now and then, more and more seldom while there is nothing to do
+    if (steps.length) { if (soon !== 'late') missed = true; return; } var now = performance.now(), t;
+    if (soon === 'late') { if (timer || full_()) return; slow = true; due = now + calm; timer = setTimeout(function () { slow = false; whole = still = true; pass(); }, calm); return; }
+    if (slow) { slow = false; clearTimeout(timer); timer = 0; } calm = 2500;
+    // at once after a quiet time, else as often as it costs no more than a ninth of the time, or a good deal less while it changes nothing
+    t = soon === true ? now + 30 : Math.max(now + 120, over + Math.min(4000, last * (fruitless > 3 ? 24 : 8))); if (timer && t >= due - 20) return; clearTimeout(timer); due = t; timer = setTimeout(pass, t - now);
+  }
+  function full_() { return doc.documentElement.classList.contains('tvb-theater'); } // a film fills the screen: nobody sees the page
   // The app's own bar, pointer and buttons change all the time and need nothing here
   function ours(e) { var i = e.id; return typeof i === 'string' && i.charCodeAt(0) === 116 && i.slice(0, 4) === 'tvb-'; }
   var asked_ = null, answer = false; function own(e) { if (e === asked_) return answer; asked_ = e; answer = false; for (var n = e; n; n = n.parentNode) if (n.nodeType === 1 && ours(n)) return answer = true; return false; }
-  // Can a new class on this element change a grid, a gap or a shape? Rules reach its brothers and what is in them
+  function inOne(n) { for (; n; n = n.parentElement) if (n.__tvl || n.__tvr) return true; return false; }
+  function holds(e) { var l = want.g.concat(want.q, '[data-tvi]').join(','); try { return e.matches(l) || !!e.querySelector(l); } catch (x) { return true; } }
+  // Can a new class on this element change a grid, a gap or a shape? Rules reach its brothers and what is in them.
+  // Where looking for that takes longer than the pass itself, the pass is made without asking
+  var checks = { t: 0, ms: 0 };
   function matters(e) {
-    if (e === doc.documentElement || e === doc.body) return true; if (!base || doc.documentElement.classList.contains('tvb-theater')) return false;
-    var s = want.g.concat(want.q, '[data-tvi]'), up = e.parentElement || e, i, l; for (i = 0; i < s.length; i += 400) { l = s.slice(i, i + 400).join(','); try { if (up.closest(l) || up.querySelector(l)) return true; } catch (x) { return true; } }
-    return false;
+    if (e === doc.documentElement || e === doc.body) return true; if (!base || full_()) return false; if (inOne(e)) return true;
+    var t = performance.now(), yes; if (t - checks.t > 1000) checks = { t: t, ms: 0 }; if (checks.ms > last) return true; yes = holds(e.parentElement || e); checks.ms += performance.now() - t; return yes;
   }
+  // the same for something new in the page: it may also take room from what is around it
+  function counts(n, up) { return doc.readyState === 'loading' || !base || inOne(up) || n.nodeType === 1 && holds(n); }
   new MutationObserver(function (ms) {
-    var hit = false, late = false, i, j, a, seen_ = []; for (i = 0; i < ms.length; i++) {
-      a = ms[i].target; if (own(a)) continue;
-      if (ms[i].type === 'attributes') { if (hit || seen_.indexOf(a) >= 0) continue; seen_.push(a); if (seen_.length > 8 || matters(a)) hit = true; else late = true; continue; }
-      a = ms[i].addedNodes; for (j = 0; j < a.length; j++) if (!a[j].__tv && !(a[j].nodeType === 1 && ours(a[j]))) { look(a[j]); hit = true; }
-    } if (hit) plan(); else if (late) plan('late');
+    var hit = false, late = false, more = false, i, j, a, seen_ = [], n, full = full_(), under; for (i = 0; i < ms.length; i++) {
+      a = ms[i].target; n = ms[i].addedNodes; if (n.length) { more = true; if (a.localName === 'style') doStyle(a); } if (hit && whole) continue; // while a page comes in: thousands of pieces, and all is looked at anyway
+      if (own(a)) continue; under = full && a.nodeType === 1 && a.closest('[data-tvb-under]'); // hidden by the film
+      if (ms[i].type === 'attributes') { touched(a.parentElement); if (under || hit || seen_.indexOf(a) >= 0) continue; seen_.push(a); if (seen_.length > 8 || matters(a)) hit = true; else late = true; continue; }
+      touched(a); if (hit || under) continue; for (j = 0; j < n.length; j++) if (!n[j].__tv && !(n[j].nodeType === 1 && ours(n[j]))) { if (counts(n[j], a)) { hit = true; break; } late = true; }
+    } asked_ = null; if (more) look(); if (hit) plan(); else if (late) plan('late');
   }).observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
-  if (doc.documentElement) look(doc.documentElement);
+  look();
   doc.addEventListener('DOMContentLoaded', function () { plan(true); });
-  window.addEventListener('load', function () { plan(true); setTimeout(plan, 1500); });
-  doc.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG' && S.late) plan(); }, true);
-  window.addEventListener('resize', function () { plan(); }); doc.addEventListener('webkitfullscreenchange', function () { plan(true); });
+  window.addEventListener('load', function () { plan(true); setTimeout(function () { whole = settled = true; plan(); }, 1500); });
+  doc.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') { within(e.target); if (S.placed) plan(); } }, true);
+  if (doc.fonts && doc.fonts.addEventListener) doc.fonts.addEventListener('loadingdone', function () { if (base) { whole = true; plan('late'); } });
+  window.addEventListener('resize', function () { whole = true; plan(); }); doc.addEventListener('webkitfullscreenchange', function () { plan(true); });
 })();

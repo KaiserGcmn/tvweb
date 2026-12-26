@@ -61,7 +61,21 @@
   #note { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; background: rgba(10, 20, 28, .55); display: none; }
   #note div { position: absolute; left: 50%; top: 400px; width: 860px; margin-left: -470px; padding: 44px 40px 34px; background: #0e1d29; color: #fff; text-align: center; font-size: 29px; }
   #note b { display: inline-block; margin-top: 30px; padding: 12px 70px; background: #fff; color: #14202a; font-weight: 400; }
+  /* the dark look, if it is chosen in the settings; what the frame is on stays as it is */
+  html.dark, .dark body, .dark #hint { background: #11181e; color: #dfe5e9; }
+  .dark #tabs div, .dark #set .right { border-left-color: #2c3841; }
+  .dark #tabs div:first-child { border-left-color: transparent; }
+  .dark #tabs div, .dark #hint, .dark .none, .dark .day, .dark .line u, .dark #set p { color: #93a0a9; }
+  .dark #set .left div { color: #a9b5bd; }
+  .dark #tabs .now, .dark #set .left .now { color: #eef2f4; }
+  .dark .card, .dark .line, .dark .key { background: #1d272f; box-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
+  .dark .pic { background-color: #28343d; box-shadow: 0 0 0 200px rgba(10, 16, 20, .2) inset; }
+  .dark .line s { color: #6fb4cf; }
+  .dark .radio.yes i { background: #dfe5e9; border-color: #dfe5e9; box-shadow: 0 0 0 3px #11181e inset; }
+  .dark.tvb-ms #tabs .on, .dark.tvb-ms #set .left .on, .dark.tvb-ms .radio.on, .dark.tvb-ms .line.on, .dark.tvb-ms .key.on { background: #2a3944; }
+  .dark.tvb-ms .card.on { box-shadow: 0 0 0 3px #4a6473, 0 1px 6px rgba(0, 0, 0, .4); }
 </style>
+<script>if (window.__tvset && __tvset.dark) document.documentElement.classList.add('dark');</script>
 </head>
 <body>
 <div id="page"></div>
@@ -143,6 +157,7 @@
   var PARTS = [
     [__T('General'), [
       ['Language \u00b7 Dil', '', 'lang', [['en', 'English'], ['tr', 'T\u00fcrk\u00e7e']]],
+      [__T('Dark look'), __T('For the bar, the menus, the start page and the list of Google results. Sites keep their own colours.'), 'dark', USE],
       [__T('Size of pages'), __T('For every site that has no size of its own. The \u2212 and + in the bar are for the open site.'), 'size', [[100, '100%'], [125, '125%'], [150, '150%'], [175, '175%'], [200, '200%']]],
       [__T('Hide tabs and toolbar automatically'), __T('They go away while you read down a page. To see them, move the pointer to the top of the screen or hold OK.'), 'hide', USE],
       [__T('Google results as a large list'), __T('Can be used with the arrows of the remote control.'), 'results', USE],
@@ -168,7 +183,7 @@
       ['blue', __T('Film on the whole screen, and back.')]].map(function (k) { return { key: k[0], does: k[1] }; }).concat({ key: '', does: __T('No colour keys on the remote? On many remotes the 123 key brings them to the screen. A mouse at the TV works too.') })],
     [__T('About'), [
       ['TV Web', '', null],
-      [__T('Update'), __T('Asks the computer in your home network for a newer version.'), function () { get('/update', function (r) { if (r && r.version) { update = r.version; install(); } else note(__T('No newer version was found.')); }); }, __T('Look for an update')]]]
+      [__T('Update'), __T('Looks for a newer version on GitHub and on the computer in your home network.'), function () { get('/update?now=1', function (r) { if (r && r.version) { update = r.version; install(); } else note(r && r.silent ? __T('GitHub did not answer. Is the TV on the internet?') : __T('No newer version was found.')); }); }, __T('Look for an update')]]]
   ];
   function settings() {
     var s = el('div'), left = el('div', 'left'), right = el('div', 'right'); s.id = 'set'; left.setAttribute('data-zone', 'left'); right.setAttribute('data-zone', 'right');
@@ -180,7 +195,7 @@
         if (o.does) { var k = el('div', 'keys'), c = /^(red|green|yellow|blue)$/.test(o.key); if (o.key) k.appendChild(el('b', c ? o.key : '', c ? '' : o.key)); k.appendChild(el('span', '', o.does)); right.appendChild(k); return; }
         var b = el('div', 'item'); b.appendChild(el('h2', '', o[0])); if (o[1] || o[2] === null) b.appendChild(el('p', '', o[2] === null ? __T('Version ') + info.version : o[1]));
         if (typeof o[2] === 'function') b.appendChild(can(el('div', 'key', o[3]), o[2]));
-        else if (o[2]) o[3].forEach(function (v) { var x = el('div', 'radio' + (info[o[2]] === v[0] ? ' yes' : '')); x.appendChild(el('i')); x.appendChild(document.createTextNode(v[1])); b.appendChild(can(x, function () { get('/settings?set=' + o[2] + '&v=' + v[0], function (r) { if (r) info = r; if (o[2] === 'remote' || o[2] === 'cursor' || o[2] === 'lang') { setTimeout(function () { location.reload(); }, 150); return; } [].forEach.call(b.querySelectorAll('.radio'), function (y) { y.classList.toggle('yes', y === x); }); }); })); });
+        else if (o[2]) o[3].forEach(function (v) { var x = el('div', 'radio' + (info[o[2]] === v[0] ? ' yes' : '')); x.appendChild(el('i')); x.appendChild(document.createTextNode(v[1])); b.appendChild(can(x, function () { get('/settings?set=' + o[2] + '&v=' + v[0], function (r) { if (r) info = r; if (o[2] === 'remote' || o[2] === 'cursor' || o[2] === 'lang' || o[2] === 'dark') { setTimeout(function () { location.reload(); }, 150); return; } [].forEach.call(b.querySelectorAll('.radio'), function (y) { y.classList.toggle('yes', y === x); }); }); })); });
         right.appendChild(b);
       });
     }
