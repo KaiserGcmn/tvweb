@@ -53,6 +53,9 @@
   .radio.yes i { background: #14202a; border-color: #14202a; box-shadow: 0 0 0 3px #f3f7fa inset; }
   html:not(.tvb-ms) .radio.on i { border-color: #fff; }
   html:not(.tvb-ms) .radio.yes.on i { background: #fff; box-shadow: 0 0 0 3px #0878b4 inset; }
+  .keys { display: flex; align-items: center; min-height: 54px; margin-bottom: 6px; font-size: 25px; }
+  .keys b { flex: none; width: 190px; height: 46px; margin-right: 30px; border-radius: 10px; background: #24435a; color: #fff; font-size: 24px; font-weight: 500; line-height: 46px; text-align: center; }
+  .keys .red { background: #d3323a; } .keys .green { background: #2f9a4b; } .keys .yellow { background: #e6b31e; } .keys .blue { background: #2a62c9; }
   #new { margin-top: 14px; }
   #hint { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; line-height: 64px; padding: 0 130px; background: #f3f7fa; color: #6b757d; font-size: 23px; }
   #note { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483647; background: rgba(10, 20, 28, .55); display: none; }
@@ -151,6 +154,18 @@
       [__T('Last pages on the TV\u2019s home screen'), __T('Pictures above the icon of TV Web. Pages of secret tabs are never among them. A change can take ten minutes.'), 'tiles', USE],
       [__T('Clear history'), __T('Opened pages and most visited sites. Bookmarks stay.'), function () { get('/history?clear=1', function () { past = []; recent = []; note(__T('The history is empty now.')); }); }, __T('Clear history')],
       [__T('Clear cookies and stored pages'), __T('Signs you out of all sites.'), function () { get('/settings?clear=cookies', function () { note(__T('Cookies and stored pages are gone.')); }); }, __T('Clear cookies')]]],
+    [__T('Remote guide'), [
+      ['\u25c0\u25b2\u25bc\u25b6', __T('On a site they move the pointer: held, it gets faster, and at the edge the page scrolls. In the bar, the menus and here they go from item to item.')],
+      ['OK', __T('Clicks or opens what the pointer or the frame is on.')],
+      [__T('Hold OK'), __T('Goes to the address in the bar. On the start page it removes a bookmark or a line of the history, or closes a tab.')],
+      ['\u25b2', __T('At the bar, once more: into the bar. Down or Back leads out again.')],
+      [__T('Back'), __T('Closes a menu, leaves full screen, or goes to the page before.')],
+      ['CH \u25b2\u25bc', __T('Scrolls the page.')],
+      ['\u25b6 / II', __T('Starts and stops the film.')],
+      ['red', __T('The bar. On the start page: the menu.')],
+      ['green', __T('Pointer on a site on or off.')],
+      ['yellow', __T('The page before.')],
+      ['blue', __T('Film on the whole screen, and back.')]].map(function (k) { return { key: k[0], does: k[1] }; }).concat({ key: '', does: __T('No colour keys on the remote? On many remotes the 123 key brings them to the screen. A mouse at the TV works too.') })],
     [__T('About'), [
       ['TV Web', '', null],
       [__T('Update'), __T('Asks the computer in your home network for a newer version.'), function () { get('/update', function (r) { if (r && r.version) { update = r.version; install(); } else note(__T('No newer version was found.')); }); }, __T('Look for an update')]]]
@@ -162,6 +177,7 @@
     function fill() {
       right.innerHTML = ''; if (!info) return;
       PARTS[section][1].forEach(function (o) {
+        if (o.does) { var k = el('div', 'keys'), c = /^(red|green|yellow|blue)$/.test(o.key); if (o.key) k.appendChild(el('b', c ? o.key : '', c ? '' : o.key)); k.appendChild(el('span', '', o.does)); right.appendChild(k); return; }
         var b = el('div', 'item'); b.appendChild(el('h2', '', o[0])); if (o[1] || o[2] === null) b.appendChild(el('p', '', o[2] === null ? __T('Version ') + info.version : o[1]));
         if (typeof o[2] === 'function') b.appendChild(can(el('div', 'key', o[3]), o[2]));
         else if (o[2]) o[3].forEach(function (v) { var x = el('div', 'radio' + (info[o[2]] === v[0] ? ' yes' : '')); x.appendChild(el('i')); x.appendChild(document.createTextNode(v[1])); b.appendChild(can(x, function () { get('/settings?set=' + o[2] + '&v=' + v[0], function (r) { if (r) info = r; if (o[2] === 'remote' || o[2] === 'cursor' || o[2] === 'lang') { setTimeout(function () { location.reload(); }, 150); return; } [].forEach.call(b.querySelectorAll('.radio'), function (y) { y.classList.toggle('yes', y === x); }); }); })); });

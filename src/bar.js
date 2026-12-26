@@ -180,6 +180,7 @@
     if (!sel || !document.documentElement.contains(sel)) { choose(l[0]); return true; } a = sel.getBoundingClientRect(); mine = zone(sel);
     l.forEach(function (e) {
       if (e === sel || e.contains(sel) && side && code === KEY.RIGHT) return; var b = e.getBoundingClientRect(), far, off; if (!b.width) return;
+      if (side && barEl.contains(e) !== barEl.contains(sel)) return; // left and right stay in the bar, or below it
       if (side) { far = code === KEY.LEFT ? a.left - (sel.contains(e) || e.contains(sel) ? b.left + 1 : b.right) : (sel.contains(e) ? 0 : b.left - a.right); if (code === KEY.LEFT && !e.contains(sel) && e.querySelector('.fo')) far += 40; // tab, its cross, next tab, and the same way back
         off = Math.max(0, b.top - a.bottom, a.top - b.bottom); if (far < -4 || off && zone(e) === mine) return; far = far + off * 2; }
       else { far = code === KEY.UP ? a.top - b.bottom : b.top - a.bottom; if (far < -4) return; var mid = (a.left + a.right) / 2; far = far * 3 + Math.max(0, b.left - mid, mid - b.right) + Math.abs(mid - (b.left + b.right) / 2) * 0.1 + (zone(e) === mine ? 0 : 2000); }

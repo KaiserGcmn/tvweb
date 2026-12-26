@@ -12,12 +12,14 @@
     '#tvb-play .seek{position:relative;flex:1;height:2.3em;margin:0 .4em}#tvb-play .seek:before{content:"";position:absolute;left:0;right:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:rgba(255,255,255,.3)}' +
     '#tvb-play .seek i{position:absolute;left:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:#38b6e3}#tvb-play .seek i:after{content:"";position:absolute;right:-.45em;top:-.27em;width:.9em;height:.9em;border-radius:50%;background:#fff}' +
     '#tvb-play .seek.hot,#tvb-play .seek:hover{background:none}#tvb-play .seek.hot:before,#tvb-play .seek:hover:before{background:rgba(255,255,255,.55)}' +
+    '#tvb-play .num{flex:none;min-width:3.2em;padding-left:.6em;text-align:right;color:#dfe8ed}#tvb-play .level{flex:none;width:9em;height:2.3em;padding:0 .8em}#tvb-play .level.hot,#tvb-play .level:hover{background:none}#tvb-play .way{position:relative;height:100%}#tvb-play .way:before{content:"";position:absolute;left:0;right:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:rgba(255,255,255,.35)}#tvb-play .level.hot .way:before{background:rgba(255,255,255,.6)}' +
+    '#tvb-play .way i{position:absolute;left:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:#38b6e3}#tvb-play .way i:after{content:"";position:absolute;right:-.5em;top:-.32em;width:1em;height:1em;border-radius:50%;background:#fff}' +
     '#tvb-play .list{position:absolute;right:0;bottom:100%;margin-bottom:.4em;padding:.3em;border-radius:.4em;background:rgba(14,29,41,.97);overflow-y:auto}#tvb-play .list::-webkit-scrollbar{display:none}' +
     '#tvb-play .list .p{justify-content:flex-start;height:2em;padding:0 1.2em 0 .6em}#tvb-play .list .p:before{content:"";flex:none;width:.6em;height:.6em;margin-right:.7em;border-radius:50%;box-shadow:0 0 0 .1em currentColor}#tvb-play .list .yes:before{background:#38b6e3}';
   var PICS = {
     play: '<path class="f" d="M7 4l13 8-13 8z"/>', pause: '<path class="f" d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
     back: '<path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/>', on: '<path d="M5 6l6 6-6 6M13 6l6 6-6 6"/>',
-    loud: '<path class="f" d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.500 6a8 8 0 0 1 0 12"/>', mute: '<path class="f" d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9l6 6M22 9l-6 6"/>',
+    loud: '<path class="f" d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9a4 4 0 0 1 0 6M18.500 6a8 8 0 0 1 0 12"/>', low: '<path class="f" d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9a4 4 0 0 1 0 6"/>', mute: '<path class="f" d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9l6 6M22 9l-6 6"/>',
     full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>', small: '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>'
   };
   var pl = { box: null, v: null, looked: -1e9, up: false, hide: 0, tick: 0, made: '', open: '', low: 0, hot: null };
@@ -160,10 +162,22 @@
     }
   }
   setInterval(function () {
-    var v = asIs ? null : film(); if (!v) return; flat(v); var r = v.getBoundingClientRect();
+    var v = asIs ? null : film(); if (!v) return; if (!v.__tvl) { v.__tvl = true; if (v.volume < 1) { if (v.muted) v.volume = 1; else setLoud(v, 1); } } flat(v); var r = v.getBoundingClientRect();
     document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).forEach(function (e) { if (e !== v && !isOurs(e) && getComputedStyle(e).mixBlendMode !== 'normal') e.style.setProperty('mix-blend-mode', 'normal', 'important'); });
     if (!isTop) window.parent.postMessage({ tvb: 'flat' }, '*');
   }, 1500);
+
+  // ---- how loud the film is, 0 to 1. Players with a bar of their own are asked, so that it shows the same. Every film starts
+  // at full: nothing is kept, and a player that kept the level of the last film is set back.
+  function loud(v) { return v.muted ? 0 : v.volume; }
+  function setLoud(v, n) {
+    var p = jw(v), y = document.getElementById('movie_player'); n = n < 0.03 ? 0 : n > 0.97 ? 1 : Math.round(n * 100) / 100;
+    try { if (p && p.setVolume) { p.setVolume(n * 100); if (p.setMute) p.setMute(!n); } else if (y && y.setVolume) { y.setVolume(n * 100); if (n) y.unMute(); } } catch (e) {}
+    v.volume = n; v.muted = !n; v.__tvl = true; if (n) v.__tvn = n;
+  }
+  function mute(v) {
+    var p = jw(v); if (!loud(v)) { if (v.volume) { if (p && p.setMute) p.setMute(false); v.muted = false; } else setLoud(v, v.__tvn || 1); } else { if (p && p.setMute) p.setMute(true); v.muted = true; }
+  }
 
   // ---- drawing
   function clock(s) { s = Math.max(0, Math.floor(s || 0)); var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s % 60 < 10 ? '0' : '') + s % 60; }
@@ -198,7 +212,7 @@
     var v = film(); if (!v || disabled && !theaterEl) return; if (!pl.box) {
       addStyle(PLAY_CSS, 'tvb-playcss'); pl.box = document.createElement('div'); pl.box.id = 'tvb-play';
     }
-    pl.up = true; clearTimeout(pl.hide); pl.hide = setTimeout(playHide, pl.open ? 12000 : 4000); playDraw(); if (!pl.tick) pl.tick = setInterval(playDraw, 500);
+    pl.up = true; clearTimeout(pl.hide); pl.hide = setTimeout(playHide, pl.open && pl.open !== 'level' ? 12000 : 4000); playDraw(); if (!pl.tick) pl.tick = setInterval(playDraw, 500);
   }
   function playHide() { pl.up = false; pl.open = ''; clearTimeout(pl.hide); clearInterval(pl.tick); pl.tick = 0; if (pl.box) pl.box.classList.remove('up'); }
   function playDraw() {
@@ -208,9 +222,9 @@
     var r = v.getBoundingClientRect(), L = full ? 0 : Math.max(0, r.left), R = full ? innerWidth : Math.min(innerWidth, r.right), B = full ? innerHeight : Math.min(innerHeight, r.bottom), w = R - L, whole = full, ends = isFinite(v.duration) && v.duration > 0;
     if (w < 260 || !full && r.height < 150) { b.classList.remove('up'); return; }
     var q = offer('quality'), s = full ? offer('subtitles') : [], a = full ? offer('audio') : [], now = q.filter(function (o) { return o.on; })[0];
-    var made = [whole, ends, full, v.paused, v.muted || !v.volume, pl.open, JSON.stringify([q, s, a])].join();
+    var made = [whole, ends, full, v.paused, !loud(v), loud(v) > 0.5, pl.open, JSON.stringify([q, s, a])].join();
     if (made !== pl.made) {
-      pl.made = made; b.innerHTML = ''; pl.hot = null;
+      pl.made = made; b.innerHTML = ''; pl.hot = pl.level = null;
       var button = function (icon, go, text) { var e = make('p', b, go); if (icon) e.innerHTML = '<svg viewBox="0 0 24 24">' + PICS[icon] + '</svg>'; else e.textContent = text; return e; };
       var choice = function (kind, l, text) {
         if (l.length < 2) return; button('', function () { pl.open = pl.open === kind ? '' : kind; playShow(); }, text); if (pl.open !== kind) return; var m = make('list', b);
@@ -219,19 +233,24 @@
       button(v.paused ? 'play' : 'pause', function () { mediaAction('toggle'); setTimeout(playShow, 60); });
       if (whole && ends) { button('back', function () { mediaAction('rw'); playShow(); }); button('on', function () { mediaAction('ff'); playShow(); }); }
       if (whole) { pl.time = make('time', b); if (ends) { pl.bar = make('seek', b, function (x) { var z = pl.bar.getBoundingClientRect(); v.currentTime = Math.max(0, Math.min(1, (x - z.left) / z.width)) * v.duration; playShow(); }); pl.bar.appendChild(document.createElement('i')); } else make('seek', b).style.visibility = 'hidden'; }
-      button(v.muted || !v.volume ? 'mute' : 'loud', function () { var off = v.muted || !v.volume, p = jw(v); if (off && !v.volume) v.volume = 1; if (p && p.setMute) p.setMute(!off); v.muted = !off; setTimeout(playShow, 60); });
+      if (pl.open === 'level') { // to the left of its button, which stays where the pointer is
+        pl.num = make('num', b); pl.level = make('level', b, function (x) { var z = pl.level.getBoundingClientRect(), e = parseFloat(getComputedStyle(pl.level).paddingLeft); setLoud(v, (x - z.left - e) / (z.width - 2 * e)); playShow(); }); make('way', pl.level).appendChild(document.createElement('i'));
+      }
+      pl.sound = button(!loud(v) ? 'mute' : loud(v) > 0.5 ? 'loud' : 'low', function () { mute(v); setTimeout(playShow, 60); });
       choice('audio', a, __T('Audio')); choice('subtitles', s, __T('Subtitles')); choice('quality', q, now ? now.t : __T('Quality')); button(full ? 'small' : 'full', fullFilm);
     }
     var size = Math.max(13, Math.min(30, full ? w / 64 : w / 46)), low = (pl.low ? pl.low + 6 : whole ? size : 8), m = b.querySelector('.list');
     b.style.fontSize = size + 'px'; b.style.bottom = innerHeight - B + low + 'px'; b.style.right = innerWidth - R + (whole ? w * 0.03 : 8) + 'px'; b.style.left = whole ? w * 0.03 + 'px' : 'auto'; if (m) m.style.maxHeight = Math.max(120, B - low - size * 4) + 'px';
     if (whole) { pl.time.textContent = ends ? clock(v.currentTime) + ' / ' + clock(v.duration) : __T('Live'); if (ends) pl.bar.firstChild.style.width = v.currentTime / v.duration * 100 + '%'; }
+    if (pl.level) { var n_ = Math.round(loud(v) * 100) + '%'; pl.level.firstChild.firstChild.style.width = n_; if (pl.num.textContent !== n_) pl.num.textContent = n_; }
     b.classList.add('up');
   }
 
   // ---- the pointer: true when it is on these buttons, which then belong to nobody else
   function playAt(x, y, press) {
-    var e = pl.up && pl.box ? document.elementFromPoint(x, y) : null; if (!e || !pl.box.contains(e)) { if (pl.hot) { pl.hot.classList.remove('hot'); pl.hot = null; } return false; }
+    var e = pl.up && pl.box ? document.elementFromPoint(x, y) : null; if (!e || !pl.box.contains(e)) { if (pl.hot) { pl.hot.classList.remove('hot'); pl.hot = null; } if (pl.open === 'level') { pl.open = ''; if (pl.up) playDraw(); } return false; }
     while (e !== pl.box && !e.__go) e = e.parentNode; if (e === pl.box) e = null;
+    if (e && (e === pl.sound ? !pl.open : pl.open === 'level' && e !== pl.level)) { pl.open = e === pl.sound ? 'level' : ''; playDraw(); return playAt(x, y, press); } // on the loudspeaker: its slider comes
     if (pl.hot !== e) { if (pl.hot) pl.hot.classList.remove('hot'); pl.hot = e; if (e) e.classList.add('hot'); } if (press && e) e.__go(x); return true;
   }
   function overFilm(x, y) {
@@ -241,6 +260,8 @@
   var toldAt = 0; window.addEventListener('mousemove', function (e) {
     if (!e.isTrusted) return; if (!isTop && performance.now() - toldAt > 500) { toldAt = performance.now(); window.top.postMessage({ tvb: 'mouse' }, '*'); } overFilm(e.clientX, e.clientY);
   }, true);
+  // the slider of the sound pulled with a mouse (a press that is kept from the page brings pointermove only, no mousemove)
+  window.addEventListener('pointermove', function (e) { if (!pl.pull || !e.isTrusted) return; if (!(e.buttons & 1)) { pl.pull = false; return; } if (pl.level) { pl.pulled = true; pl.level.__go(e.clientX); } }, true);
   ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach(function (n) {
-    window.addEventListener(n, function (e) { if (!e.isTrusted || !pl.box || !pl.box.contains(e.target)) return; e.stopImmediatePropagation(); e.preventDefault(); if (n === 'click') playAt(e.clientX, e.clientY, true); }, true);
+    window.addEventListener(n, function (e) { if (!e.isTrusted || !pl.box || !pl.box.contains(e.target)) return; e.stopImmediatePropagation(); e.preventDefault(); if (n === 'pointerdown') { pl.pull = !!pl.level && pl.level.contains(e.target); pl.pulled = false; } if (n === 'click' && !pl.pulled) playAt(e.clientX, e.clientY, true); }, true);
   });
