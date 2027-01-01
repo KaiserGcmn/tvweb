@@ -12,7 +12,7 @@
     again: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5', star: 'M12 4l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z', shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
     less: 'M5 12h14', more: 'M5 12h14M12 5v14', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', menu: 'M4 7h16M4 12h16M4 17h16', close: 'M6 6l12 12M18 6L6 18'
   };
-  function tell(o) { if (window.__tvsay) window.__tvsay(o); }
+  function tell(o) { if (o.go || o.tab && (o.tab !== 'close' || o.i === ui.cur)) coming(false); tvsay(o); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function act(e, go, tip, hold) { e.classList.add('fo'); e.__go = go; if (hold) e.__hold = hold; if (tip) e.setAttribute('data-tip', tip); return e; }
   function icon(n) { return '<svg viewBox="0 0 24 24"><path d="' + ICON[n] + '"/></svg>'; }
@@ -48,11 +48,11 @@
   function lift() {
     if (!barEl || onHome || !document.elementsFromPoint) return; var h = high();
     lifted = lifted.filter(function (l) { if (l.h === h && document.documentElement.contains(l.e)) return true; if (l.was) l.e.style.setProperty('top', l.was); else l.e.style.removeProperty('top'); return false; });
-    if (!h) return;
+    if (!h) return; var met = [];
     [0.03, 0.27, 0.5, 0.73, 0.97].forEach(function (x) { [0.25, 0.9].forEach(function (y) {
       document.elementsFromPoint(x * W(), y * h).forEach(function (n) {
         for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-          if (isOurs(n) || lifted.some(function (l) { return l.e === n; })) return; var c = getComputedStyle(n), p = c.position; if (p !== 'fixed' && p !== 'sticky') continue;
+          if (met.indexOf(n) >= 0) return; met.push(n); if (isOurs(n) || lifted.some(function (l) { return l.e === n; })) return; var c = getComputedStyle(n), p = c.position; if (p !== 'fixed' && p !== 'sticky') continue;
           var r = n.getBoundingClientRect(), t = parseFloat(c.top); if (r.top >= h - 1 || r.height > H() * 0.7 || isNaN(t)) return;
           lifted.push({ e: n, was: n.style.top, h: h }); n.style.setProperty('top', t + h + 'px', 'important'); return;
         }
@@ -99,8 +99,18 @@
     if (hide !== up && barEl) { up = hide; barEl.classList.toggle('up', up); lift(); }
   }
 
+  // ---- a page is on its way: a line along the lower edge of the bar, from the press until the page is there. How much of it has come
+  // nobody can tell, so the line is quick at first and then slower and slower. The engine moves it by itself, however busy the page is.
+  var line = null, lineT = 0;
+  function coming(into) { if (!line || filled) return; clearTimeout(lineT); line.className = into ? 'load in' : 'load out'; lineT = setTimeout(arrived, 45000); } // into: this page is the new one, not the one before it
+  function arrived() { if (!line || !/ (in|out)$/.test(line.className)) return; clearTimeout(lineT); line.className = 'load end'; lineT = setTimeout(function () { line.className = 'load'; }, 500); }
+  window.addEventListener('beforeunload', function () { coming(false); });
+  window.addEventListener('load', arrived); document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { if (line && / in$/.test(line.className)) arrived(); }, 5000); }); // the rest of a page may take very long
+
   // ---- what stands in the bar
-  function address() { var q = resEl && parse(location.href).searchParams.get('q'); return onHome ? '' : q || location.href; }
+  // the engine's own page for a site that does not answer has another address; the one that was asked for is in it
+  function here() { if (location.href === 'data:text/html,chromewebdata') try { return window.loadTimeData.data_.reloadButton.reloadUrl || location.href; } catch (e) {} return location.href; }
+  function address() { var q = resEl && parse(location.href).searchParams.get('q'); return onHome ? '' : q || here(); }
   function shown() { if (onHome) return name === __T('Featured') ? '' : name; var a = address(); return a.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''); }
   function typing() { return !!box && !box.readOnly && document.activeElement === box; }
   function type() { box.blur(); box.readOnly = false; box.value = address(); box.className = 'a in'; box.focus(); try { box.setSelectionRange(0, box.value.length); } catch (e) {} } // the TV keyboard comes up now
@@ -121,17 +131,17 @@
     var top_ = el('div', 'strip'), tools = el('div', 'tools'), right = el('div', 'right'), find = el('div', 'url'), mag = el('div', 'mag'); strip = el('div', 'tabs');
     right.appendChild(act(function () { var b = el('div', 's'); b.innerHTML = icon('menu'); return b; }(), function () { if (dropEl) shut(); else drop(); }, __T('Menu')));
     right.appendChild(act(function () { var b = el('div', 's'); b.innerHTML = icon('close'); return b; }(), function () { tell({ exit: 1 }); }, __T('Exit'))); top_.appendChild(strip); top_.appendChild(right);
-    tools.appendChild(round('back', __T('Back'), function () { back(); })); tools.appendChild(round('next', __T('Forward'), function () { history.forward(); })); tools.appendChild(round('home', __T('Start page'), function () { goHome(''); }));
+    tools.appendChild(round('back', __T('Back'), function () { back(); })); tools.appendChild(round('next', __T('Forward'), function () { walk(1); })); tools.appendChild(round('home', __T('Start page'), function () { goHome(''); }));
     box = el('input', 'a'); box.type = 'text'; box.readOnly = true; box.placeholder = __T('Enter URL or keyword'); box.setAttribute('autocomplete', 'off'); box.addEventListener('blur', typed);
     mag.innerHTML = icon('find'); find.appendChild(mag); find.appendChild(box); act(find, type); find.setAttribute('data-k', 'url'); tools.appendChild(find);
-    tools.appendChild(round('again', __T('Reload'), function () { location.reload(); }));
+    tools.appendChild(round('again', __T('Reload'), function () { tell({ again: 1 }); location.reload(); }));
     star = round('star', __T('Bookmark'), function () { if (onHome) toast(__T('Open a site first, then the star keeps it in Bookmarks.'), 3000); else tell({ star: { u: location.href, t: document.title || location.hostname, icon: siteIcon() } }); }); tools.appendChild(star);
     shield = round('shield', '', function () { if (onHome) goHome('settings'); else { lsSet('tvb-off', disabled ? null : '1'); location.reload(); } }, disabled ? '' : 'lit'); shield.appendChild(el('i')); tools.appendChild(shield);
     tools.appendChild(round('less', __T('Zoom out'), function () { resize(-1); })); pct = el('span', 'pct', '100%'); tools.appendChild(pct); tools.appendChild(round('more', __T('Zoom in'), function () { resize(1); }));
-    barEl.appendChild(top_); barEl.appendChild(tools);
+    barEl.appendChild(top_); barEl.appendChild(tools); line = el('div', 'load'); line.appendChild(el('i')); line.appendChild(el('b')); barEl.appendChild(line);
     // the pointer, and a real mouse
     barEl.addEventListener('click', function (e) { var f = e.target; while (f && f !== barEl && !(f.classList && f.classList.contains('fo'))) f = f.parentNode; e.stopPropagation(); if (f && f !== barEl) { choose(f); f.__go(); } else if (dropEl) shut(); });
-    place(barEl); keep(); drawTabs(); counted(); typed(); fit(true); tellTab();
+    place(barEl); keep(); drawTabs(); counted(); typed(); fit(true); tellTab(); if (!onHome && document.readyState !== 'complete') coming(true);
     window.addEventListener('scroll', soon, true); [300, 1200, 3000, 6000].forEach(function (t) { setTimeout(function () { requestAnimationFrame(function () { makeRoom(); lift(); }); }, t); }); // together with the engine's own look at the page
   }
   // What belongs to the bar stands at the end of <head>, which is shown for it: frameworks that take over a page
@@ -149,7 +159,7 @@
 
   // the service keeps the tabs and bookmarks; it answers with __tvui
   var told = '';
-  function tellTab() { var t = onHome ? name || __T('Featured') : document.title || location.hostname, k = location.href + ' ' + t; if (k === told || !barEl) return; told = k; tell({ ui: { u: location.href, t: t, icon: onHome ? '' : siteIcon() } }); if (!typing()) box.value = shown(); }
+  function tellTab() { var t = onHome ? name || __T('Featured') : document.title || location.hostname, u = here(), k = u + ' ' + t; if (k === told || !barEl) return; told = k; tell({ ui: { u: u, t: t, icon: onHome ? '' : siteIcon() } }); if (!typing()) box.value = shown(); }
   Object.defineProperty(window, '__tvui', { value: function (d) { ui = d; if (!barEl) return; drawTabs(); star.classList.toggle('lit', !!d.star); star.setAttribute('data-tip', d.star ? __T('Remove bookmark') : __T('Bookmark')); if (window.__home) window.__home.tabs(d); } });
 
   Object.defineProperty(window, '__tvnote', { value: function (ok) { toast(ok ? __T('The report has gone to your computer.') : __T('Your computer did not answer. It has to be on, with the update program running.'), 7000); } });
@@ -162,7 +172,7 @@
     [[__T('Featured'), ''], [__T('Most visited'), 'visited'], [__T('Bookmarks'), 'bookmarks'], [__T('Open Tabs'), 'tabs'], [__T('History'), 'history']].forEach(function (x) { item(x[0], function () { goHome(x[1]); }); });
     if (!onHome) {
       var named = /Chrome\/138\./.test(navigator.userAgent), plain = lsGet('tvfix-off') === '1' || SET.fixes === false;
-      if (window.__tvnewer) item(__T('Desktop View'), function () { shut(); leaveBar(); window.__tvnewer(!named); }, named); // not on Google, which is always told the TV's own name
+      if (window.__tvnewer) item(__T('Desktop View'), function () { shut(); leaveBar(); window.__tvnewer(!named); }, named); // not on Google, which is always told the app's own name
       item(__T('Page fixes'), function () { lsSet('tvfix-off', plain ? null : '1'); location.reload(); }, !plain);
       item(__T('Pointer'), function () { shut(); leaveBar(); setCursor(!cursorOn); }, cursorOn);
       item(theaterActive || theaterEl ? __T('Exit full screen') : __T('Full-screen video'), function () { shut(); leaveBar(); toggleTheater(); });
@@ -197,9 +207,13 @@
   function leaveBar() {
     if (barOn && edge() && cur.y <= edge() + 3) { var r = sel && barEl.contains(sel) && sel.getBoundingClientRect(); if (r && r.width) cur.x = Math.max(cur.x < r.left || cur.x > r.right ? (r.left + r.right) / 2 : cur.x, 4); cur.y = edge() + 2; } // out below the item the frame was on
     shut(); typed(); barOn = false; choose(null); drawCursor(); peek(); if (resEl && !ptr()) mark(); }
+  // the service first sees to the browser name that belongs to the page there; without an answer the step is made anyway
+  var stepping = null;
+  function walk(by) { var t = setTimeout(go, 250); function go() { if (stepping !== go) return; stepping = null; clearTimeout(t); history.go(by); } stepping = go; tell({ step: by }); }
+  Object.defineProperty(window, '__tvgo', { value: function () { if (stepping) stepping(); } });
   function back() {
-    var leaving = false; function gone() { leaving = true; } ['pagehide', 'popstate', 'hashchange'].forEach(function (n) { window.addEventListener(n, gone); });
-    history.back(); setTimeout(function () { if (!leaving && !onHome) location.href = HOME; }, 1200); // nothing to go back to
+    var leaving = false; function gone() { leaving = true; } ['beforeunload', 'pagehide', 'popstate', 'hashchange'].forEach(function (n) { window.addEventListener(n, gone); });
+    walk(-1); setTimeout(function () { if (!leaving && !onHome) location.href = HOME; }, 1200); // nothing to go back to
   }
   function barKey(code) {
     if (typing()) {

@@ -4,7 +4,7 @@
  * An update that does not start, that fails before the start page is there (20 s when it has just come, three starts later on), is dropped:
  * the one before it runs again, or the package. This file changes only with a package. When app.js needs something new from here, LOADER goes up here and in package.py. */
 'use strict';
-var fs = require('fs'), path = require('path'), os = require('os'), LOADER = 1, MOST = 3;
+var fs = require('fs'), path = require('path'), os = require('os'), LOADER = 2, MOST = 3;
 var PACK = path.join(__dirname, '..'), dir = null, running = null, guard = null, slow = null, PART, BEFORE, NOTE;
 [process.env.TVWEB_CACHE, '/home/owner/share/tvweb', path.join(os.tmpdir(), 'tvweb')].some(function (d) {
   if (!d) return false; try { try { fs.mkdirSync(d); } catch (e) {} fs.writeFileSync(path.join(d, 'test'), ''); fs.unlinkSync(path.join(d, 'test')); dir = d; return true; } catch (e) { return false; }

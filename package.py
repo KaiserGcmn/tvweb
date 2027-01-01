@@ -28,7 +28,7 @@ def keys(src):
     for f in ('author.key', 'dist.key'): os.chmod(p(f), 0o600)
 
 # TVWeb.update holds what an update can take the place of; nothing in it is private
-LOADER = 1  # the index.js it needs; goes up with LOADER there
+LOADER = 2  # the index.js it needs; goes up with LOADER there, also when something else of the package has changed (2: the icon)
 STAYS = ('index.html', 'config.xml', 'icon.png', 'service/index.js', 'service/host.js', 'service/preview.js', 'service/update.pem', 'service/update-host.txt', 'service/update-github.txt')
 def update(files):
     o = {'loader': LOADER, 'version': files['service/version.txt'].decode().strip(), 'files': {n: d.decode() for n, d in sorted(files.items()) if n not in STAYS and not n.startswith('sites/')}}

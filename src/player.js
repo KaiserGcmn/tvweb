@@ -15,7 +15,7 @@
     '#tvb-play .num{flex:none;min-width:3.2em;padding-left:.6em;text-align:right;color:#dfe8ed}#tvb-play .level{flex:none;width:9em;height:2.3em;padding:0 .8em}#tvb-play .level.hot,#tvb-play .level:hover{background:none}#tvb-play .way{position:relative;height:100%}#tvb-play .way:before{content:"";position:absolute;left:0;right:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:rgba(255,255,255,.35)}#tvb-play .level.hot .way:before{background:rgba(255,255,255,.6)}' +
     '#tvb-play .way i{position:absolute;left:0;top:50%;height:.36em;margin-top:-.18em;border-radius:.2em;background:#38b6e3}#tvb-play .way i:after{content:"";position:absolute;right:-.5em;top:-.32em;width:1em;height:1em;border-radius:50%;background:#fff}' +
     '#tvb-play .list{position:absolute;right:0;bottom:100%;margin-bottom:.4em;padding:.3em;border-radius:.4em;background:rgba(14,29,41,.97);overflow-y:auto}#tvb-play .list::-webkit-scrollbar{display:none}' +
-    '#tvb-play .list .p{justify-content:flex-start;height:2em;padding:0 1.2em 0 .6em}#tvb-play .list .p:before{content:"";flex:none;width:.6em;height:.6em;margin-right:.7em;border-radius:50%;box-shadow:0 0 0 .1em currentColor}#tvb-play .list .yes:before{background:#38b6e3}';
+    '#tvb-play .list .p{justify-content:flex-start;height:2em;padding:0 1.2em 0 .6em}#tvb-play .list .p:before{content:"";flex:none;width:.6em;height:.6em;margin-right:.7em;border-radius:50%;box-shadow:0 0 0 .1em currentColor}#tvb-play .list .yes:before{background:#38b6e3}#tvb-play .list .cut{margin-top:.7em}#tvb-play .list .cut:after{content:"";position:absolute;left:0;right:0;top:-.35em;height:1px;background:rgba(255,255,255,.3)}';
   var PICS = {
     play: '<path class="f" d="M7 4l13 8-13 8z"/>', pause: '<path class="f" d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
     back: '<path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/>', on: '<path d="M5 6l6 6-6 6M13 6l6 6-6 6"/>',
@@ -53,7 +53,7 @@
   }
   function named(o) { return o.height ? o.height + 'p' : o.label || o.name || (o.bitrate ? Math.round(o.bitrate / 1000) + ' kbit/s' : '?'); }
   function again(v, change) { // another address for the same film: go on where it was
-    var t = v.currentTime, ran = !v.paused; function then() { v.removeEventListener('loadedmetadata', then); try { v.currentTime = t; } catch (e) {} if (ran) playVideo(v); }
+    moved_(); var t = v.currentTime, ran = !v.paused; function then() { v.removeEventListener('loadedmetadata', then); try { v.currentTime = t; } catch (e) {} if (ran) playVideo(v); }
     v.addEventListener('loadedmetadata', then); change();
   }
   var OFFERS = {
@@ -95,10 +95,11 @@
     ],
     subtitles: [
       function (v) { var p = jw(v), at = p && p.getCurrentCaptions && p.getCurrentCaptions(); return p && p.getCaptionsList && p.getCaptionsList().map(function (c, i) { return { t: c.label || __T('Subtitles ') + i, on: i === at, go: function () { p.setCurrentCaptions(i); } }; }); },
-      function (v) {
-        var l = [].filter.call(v.textTracks || [], function (t) { return /^(subtitles|captions)$/.test(t.kind); }), any; if (!l.length) return null; any = l.some(function (t) { return t.mode === 'showing'; });
-        function only(t) { l.forEach(function (x) { x.mode = x === t ? 'showing' : 'disabled'; }); }
-        return [{ t: __T('Off'), on: !any, go: function () { only(null); } }].concat(l.map(function (t, i) { return { t: t.label || t.language || __T('Subtitles ') + (i + 1), on: t.mode === 'showing', go: function () { only(t); } }; }));
+      function (v) { // video.js keeps the texts to itself, Plyr draws them and leaves the browser's own hidden
+        var b = v.closest('.video-js'), p = b && b.player, y = v.plyr && v.plyr.captions ? v.plyr : null, l = [].filter.call(p && p.textTracks ? p.textTracks() : v.textTracks || [], function (t) { return /^(subtitles|captions)$/.test(t.kind); }), any; if (!l.length) return null;
+        function on(t, i) { return y ? y.currentTrack === i : t.mode === 'showing'; }
+        function only(t) { if (y) y.currentTrack = l.indexOf(t); else l.forEach(function (x) { x.mode = x === t ? 'showing' : 'disabled'; }); }
+        any = l.some(on); return [{ t: __T('Off'), on: !any, go: function () { only(null); } }].concat(l.map(function (t, i) { return { t: t.label || t.language || __T('Subtitles ') + (i + 1), on: on(t, i), go: function () { only(t); } }; }));
       }
     ],
     audio: [
@@ -107,6 +108,21 @@
     ]
   };
   function offer(kind) { var f = OFFERS[kind], i, l; for (i = 0; i < f.length; i++) { try { l = f[i](pl.v); } catch (e) { l = null; } if (l && l.length > 1) return l; } return []; }
+
+  // ---- how large the subtitles are: as the site has them, smaller or larger; kept for the next film. JW Player and video.js
+  // are asked, the others take a rule. Nothing is touched as long as nobody has chosen another size.
+  var SUBS = { small: 0.75, normal: 1, large: 1.5 }, OWN_SUBS = '.art-subtitle,.dplayer-subtitle';
+  function subSize(v) {
+    var k = SUBS[SET.subs] || 1, p, c, s; if ((v.__tvs || 1) === k) return; v.__tvs = k; addStyle('', 'tvb-subs'); s = document.getElementById('tvb-subs');
+    if (s) s.textContent = k === 1 ? '' : 'video::cue{font-size:' + k + 'em!important}.plyr__caption,.art-subtitle>*,.dplayer-subtitle>*{font-size:' + k + 'em!important}' +
+      (k > 1 ? ['.plyr__caption', '.art-subtitle>*', '.dplayer-subtitle>*'].map(function (e) { return 'html.tvb-theater ' + e; }).join() + '{font-size:' + 5 * k + 'vh!important;line-height:1.3!important;margin-top:.1em!important;margin-bottom:.1em!important}' : ''); // these stay as small as in the page when the film fills the screen
+    try { p = jw(v); if (p && p.setCaptions) { c = p.getConfig().captions || {}; p.__tvs = p.__tvs || +c.fontSize || 14; p.setCaptions(Object.assign({}, c, { fontSize: p.__tvs * k })); } } catch (e) {}
+    try { s = v.closest('.video-js'); p = s && s.player; if (p && p.textTrackSettings) { c = p.textTrackSettings.getValues(); p.textTrackSettings.setDefaults(); delete c.fontPercent; if (k !== 1) c.fontPercent = k; p.textTrackSettings.setValues(c); p.textTrackDisplay.updateDisplay(); } } catch (e) {}
+  }
+  function withSizes(l) { // the choices of the size below those of the language
+    if (!l.length && !document.querySelector(OWN_SUBS)) return l; var N = { small: __T('Small text'), normal: __T('Normal text'), large: __T('Large text') };
+    return l.concat(Object.keys(N).map(function (k, i) { return { t: N[k], cut: !i && l.length > 0, on: (SET.subs || 'normal') === k, go: function () { SET.subs = k; subSize(pl.v); tell({ subs: k }); } }; }));
+  }
 
   // ---- full screen: the whole player when it follows the size (its subtitles and buttons stay), else the video alone
   function boxOf(v) {
@@ -162,10 +178,41 @@
     }
   }
   setInterval(function () {
-    var v = asIs ? null : film(); if (!v) return; if (!v.__tvl) { v.__tvl = true; if (v.volume < 1) { if (v.muted) v.volume = 1; else setLoud(v, 1); } } flat(v); var r = v.getBoundingClientRect();
+    var v = asIs ? null : film(); if (!v) return; if (!v.__tvl) { v.__tvl = true; if (v.volume < 1) { if (v.muted) v.volume = 1; else setLoud(v, 1); } } subSize(v); flat(v); var r = v.getBoundingClientRect();
     document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).forEach(function (e) { if (e !== v && !isOurs(e) && getComputedStyle(e).mixBlendMode !== 'normal') e.style.setProperty('mix-blend-mode', 'normal', 'important'); });
-    if (!isTop) window.parent.postMessage({ tvb: 'flat' }, '*');
+    if (!isTop) window.parent.postMessage({ tvb: 'flat' }, '*'); if (v.__tvlook) v.__tvlook(); else watch(v);
   }, 1500);
+
+  // ---- why a film stops or jumps. What happened to it goes along with a problem report (the last things, with the place in the
+  // film and what was loaded there); the check for updates carries sums only. Nothing is measured but the film's own events and,
+  // with the look above, whether its time and its pictures go on.
+  var handAt = -1e9, breaks = window.__tvbreaks = [], sums = {}, sumsT = 0; function moved_() { handAt = performance.now(); }
+  ['mousedown', 'keydown', 'touchstart'].forEach(function (t) { document.addEventListener(t, moved_, true); });
+  var sumsSoon = false; function tellSums() { clearTimeout(sumsT); sumsT = 0; sumsSoon = false; if (Object.keys(sums).length) tvsay({ film: sums }); sums = {}; }
+  function count_(k, n) { sums[k] = (sums[k] || 0) + n; if (sumsSoon || k === 'm' && sumsT) return; clearTimeout(sumsT); sumsSoon = k !== 'm'; sumsT = setTimeout(tellSums, sumsSoon ? 8000 : 300000); }
+  window.addEventListener('pagehide', tellSums);
+  function watch(v) {
+    var last = v.currentTime, begun = performance.now(), since = 0, open = null, lastAt = begun, had = '', size = v.videoWidth, tick = begun, was = last, pics = 0;
+    function held() { var l = [], i, b = v.buffered; for (i = 0; i < b.length; i++) if (b.end(i) > v.currentTime - 5 && l.length < 4) l.push(b.start(i).toFixed(1) + '-' + b.end(i).toFixed(1)); return l.join(' '); }
+    function note(k, o) { o.what = k; o.after = Math.round(performance.now() / 1000); o.at = +v.currentTime.toFixed(2); o.held = o.held || held(); o.size = v.videoHeight; o.lost = v.webkitDroppedFrameCount; breaks.push(o); if (breaks.length > 40) breaks.shift(); return o; }
+    function stop_(t) { if (since || v.paused || v.seeking || v.ended || performance.now() - handAt < 2500 || t - begun < 3000) return; since = t; had = held(); }
+    function on() { var s, o = open; if (!since) return; s = (performance.now() - since) / 1000; since = 0; open = null; if (s < .3 || v.paused) return; if (o) { o.secs = +s.toFixed(1); delete o.still; } else note('stopped', { secs: +s.toFixed(1), held: had }); count_('w', 1); count_('s', s); }
+    v.addEventListener('waiting', function () { stop_(performance.now()); });
+    v.addEventListener('playing', on); v.addEventListener('pause', function () { since = 0; open = null; });
+    v.addEventListener('timeupdate', function () { if (v.seeking) return; if (since && v.currentTime > last + .05) on(); last = v.currentTime; lastAt = performance.now(); });
+    v.addEventListener('emptied', function () { since = 0; open = null; last = 0; begun = performance.now(); size = 0; pics = 0; });
+    v.addEventListener('seeking', function () { var n = performance.now(), d = v.currentTime - last - (since || v.paused ? 0 : Math.min(1, (n - lastAt) / 1000) * v.playbackRate); if (n - handAt > 2500 && n - begun > 3000 && last > 0 && Math.abs(d) > .02) { note('jumped', { from: +last.toFixed(2), by: +d.toFixed(2), stood: since ? +((n - since) / 1000).toFixed(1) : 0 }); count_('j', 1); count_('a', Math.abs(d)); } last = v.currentTime; lastAt = n; });
+    v.addEventListener('resize', function () { if (size && v.videoWidth && size !== v.videoWidth) { note('other picture size', { from: size, to: v.videoWidth }); count_('z', 1); } size = v.videoWidth; });
+    v.__tvlook = function () {
+      var n = performance.now(), t = v.currentTime, p = v.webkitDecodedFrameCount || 0, late = n - tick - 1500; if (v.paused || v.ended) { tick = n; was = t; pics = p; return; }
+      count_('m', (n - tick) / 60000); if (late > 700) { note('page busy', { secs: +(late / 1000).toFixed(1) }); count_('p', 1); }
+      if (since && !open && n - since > 3000) open = note('stopped', { secs: Math.round((n - since) / 1000), still: true, held: had });
+      if (t === was && !v.seeking) stop_(tick); else if (pics && p === pics && t - was > 1) { note('picture stood still', { secs: +(t - was).toFixed(1) }); count_('f', 1); } tick = n; was = t; pics = p;
+    };
+  }
+
+  // a film that waits or fails: the service listens to the network again for a while, for a problem report
+  var stuckAt = -1e9; ['waiting', 'error'].forEach(function (t) { document.addEventListener(t, function (e) { var n = performance.now(); if (!/^(VIDEO|SOURCE)$/.test(e.target.tagName) || n - stuckAt < 15000) return; stuckAt = n; tvsay({ stuck: 1 }); }, true); });
 
   // ---- how loud the film is, 0 to 1. Players with a bar of their own are asked, so that it shows the same. Every film starts
   // at full: nothing is kept, and a player that kept the level of the last film is set back.
@@ -185,7 +232,7 @@
   // The site's own bar at the lower edge of the video: how high it reaches, its thin progress line included, and what it is made
   // of. Measured in the page itself, so it is also known while the player hides it.
   var WORKS = '[class*="control" i],[class*="progress" i],[class*="seek" i],[class*="slider" i],[class*="timeline" i],[class*="bar-" i],[class*="-bar" i],[role="slider"],input[type="range"],button';
-  function seen_(e) { for (var o = 1, n = e; n && n.nodeType === 1; n = n.parentElement) o *= getComputedStyle(n).opacity; return o > 0.05 && getComputedStyle(e).visibility !== 'hidden'; }
+  function drawn_(e) { for (var o = 1, n = e; n && n.nodeType === 1; n = n.parentElement) o *= getComputedStyle(n).opacity; return o > 0.05 && getComputedStyle(e).visibility !== 'hidden'; }
   function siteBar(v, full) {
     var out = { low: 0, list: [] }; if (theaterEl === v) return out; var r = v.getBoundingClientRect(), low = Math.min(innerHeight, r.bottom), top = low, found = [], again = true;
     var root = theaterEl && theaterEl.contains(v) ? theaterEl : document.webkitFullscreenElement && document.webkitFullscreenElement.contains(v) ? document.webkitFullscreenElement : boxOf(v) || v.parentElement, l = root ? root.getElementsByTagName('*') : [], i, e, b;
@@ -194,7 +241,7 @@
       if (b.width < r.width * 0.3 || b.height < 1 || b.height > Math.min(200, r.height * 0.42) || b.bottom > low + 12 || b.bottom < low - 200) continue;
       if (e.ownerSVGElement || e === v || e.contains(v) || isOurs(e)) continue;
       if (/sub(title)?s?\b|caption|cue|text-track|altyaz/i.test(e.className) || !(e.matches(WORKS) || e.querySelector(WORKS))) continue;
-      if (!full && /next-?up|up-?next|related|tooltip|menu|popup|settings/i.test(e.className) && ![].some.call(e.getElementsByTagName('*'), function (x) { return !x.firstElementChild && x.offsetWidth && seen_(x); })) continue; // comes up only now and then: no room is kept for it
+      if (!full && /next-?up|up-?next|related|tooltip|menu|popup|settings/i.test(e.className) && ![].some.call(e.getElementsByTagName('*'), function (x) { return !x.firstElementChild && x.offsetWidth && drawn_(x); })) continue; // comes up only now and then: no room is kept for it
       found.push({ e: e, t: b.top, b: b.bottom });
     }
     while (again) { again = false; found = found.filter(function (f) { if (f.b < top - 16) return true; if (f.t < top) { top = f.t; again = true; } out.list.push(f.e); return false; }); } // row upon row, from the edge upwards
@@ -222,7 +269,7 @@
     oneBar(v, full);
     var r = v.getBoundingClientRect(), L = full ? 0 : Math.max(0, r.left), R = full ? innerWidth : Math.min(innerWidth, r.right), B = full ? innerHeight : Math.min(innerHeight, r.bottom), w = R - L, whole = full, ends = isFinite(v.duration) && v.duration > 0;
     if (w < 260 || !full && r.height < 150) { b.classList.remove('up'); return; }
-    if (tick !== true || !pl.offers || pl.offers.full !== full || pl.offers.v !== v || t - pl.offers.t > 1400) pl.offers = { t: t, v: v, full: full, q: offer('quality'), s: full ? offer('subtitles') : [], a: full ? offer('audio') : [] }; // the player itself is asked: not at every look
+    if (tick !== true || !pl.offers || pl.offers.full !== full || pl.offers.v !== v || t - pl.offers.t > 1400) pl.offers = { t: t, v: v, full: full, q: offer('quality'), s: full ? withSizes(offer('subtitles')) : [], a: full ? offer('audio') : [] }; // the player itself is asked: not at every look
     var q = pl.offers.q, s = pl.offers.s, a = pl.offers.a, now = q.filter(function (o) { return o.on; })[0];
     var made = [whole, ends, full, v.paused, !loud(v), loud(v) > 0.5, pl.open, JSON.stringify([q, s, a])].join();
     if (made !== pl.made) {
@@ -230,11 +277,11 @@
       var button = function (icon, go, text) { var e = make('p', b, go); if (icon) e.innerHTML = '<svg viewBox="0 0 24 24">' + PICS[icon] + '</svg>'; else e.textContent = text; return e; };
       var choice = function (kind, l, text) {
         if (l.length < 2) return; button('', function () { pl.open = pl.open === kind ? '' : kind; playShow(); }, text); if (pl.open !== kind) return; var m = make('list', b);
-        l.forEach(function (o) { make('p' + (o.on ? ' yes' : ''), m, function () { try { o.go(); } catch (e) {} pl.open = ''; playShow(); }).textContent = o.t; });
+        l.forEach(function (o) { make('p' + (o.on ? ' yes' : '') + (o.cut ? ' cut' : ''), m, function () { try { o.go(); } catch (e) {} pl.open = ''; playShow(); }).textContent = o.t; });
       };
       button(v.paused ? 'play' : 'pause', function () { mediaAction('toggle'); setTimeout(playShow, 60); });
       if (whole && ends) { button('back', function () { mediaAction('rw'); playShow(); }); button('on', function () { mediaAction('ff'); playShow(); }); }
-      if (whole) { pl.time = make('time', b); if (ends) { pl.bar = make('seek', b, function (x) { var z = pl.bar.getBoundingClientRect(); v.currentTime = Math.max(0, Math.min(1, (x - z.left) / z.width)) * v.duration; playShow(); }); pl.bar.appendChild(document.createElement('i')); } else make('seek', b).style.visibility = 'hidden'; }
+      if (whole) { pl.time = make('time', b); if (ends) { pl.bar = make('seek', b, function (x) { var z = pl.bar.getBoundingClientRect(); moved_(); v.currentTime = Math.max(0, Math.min(1, (x - z.left) / z.width)) * v.duration; playShow(); }); pl.bar.appendChild(document.createElement('i')); } else make('seek', b).style.visibility = 'hidden'; }
       if (pl.open === 'level') { // to the left of its button, which stays where the pointer is
         pl.num = make('num', b); pl.level = make('level', b, function (x) { var z = pl.level.getBoundingClientRect(), e = parseFloat(getComputedStyle(pl.level).paddingLeft); setLoud(v, (x - z.left - e) / (z.width - 2 * e)); playShow(); }); make('way', pl.level).appendChild(document.createElement('i'));
       }

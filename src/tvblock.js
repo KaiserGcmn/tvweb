@@ -34,7 +34,8 @@
   var SLD2 = {};
   ('co.uk org.uk ac.uk gov.uk me.uk com.au net.au org.au co.nz co.jp ne.jp or.jp ' +
    'com.br com.mx com.ar com.tr co.in co.za com.cn com.hk com.tw co.kr com.sg ' +
-   'com.my com.ph co.id com.vn com.pk com.ng com.eg com.sa co.il com.ua com.pl co.th')
+   'com.my com.ph co.id com.vn com.pk com.ng com.eg com.sa co.il com.ua com.pl co.th ' +
+   'net.tr org.tr gen.tr web.tr info.tr biz.tr tv.tr name.tr tel.tr gov.tr edu.tr k12.tr bel.tr pol.tr av.tr dr.tr')
     .split(' ').forEach(function (s) { SLD2[s] = 1; });
   function siteOf(h) {
     h = (h || '').toLowerCase();
@@ -160,7 +161,7 @@
   // 'block' | 'self' | null for a link that is being followed.
   function linkVerdict(a) {
     if (disabled || !a.href) return null;
-    var p = parse(a.href);
+    var p = parse(a.href.baseVal || a.href); // in a drawing (SVG) it is an object
     if (!isWeb(p)) return null;
     if (hostBlocked(p.hostname) && siteOf(p.hostname) !== topSite) return 'block';
     var t = (a.getAttribute('target') || '').toLowerCase();
@@ -182,29 +183,26 @@
       report('popup link');
       return false;
     }
-    if (v === 'self') {
-      if (e) e.preventDefault();
-      navigateTop(a.href);
-      return false;
-    }
+    // Opened here instead of in a new window, and by the engine itself: what the page does at the click stays as it is, and it can still say no
+    if (v === 'self') origSetAttr.call(a, 'target', '_top');
     return true;
   }
 
   window.addEventListener('click', function (e) {
     var t = e.target;
-    var a = t && t.closest ? t.closest('a[href]') : null;
-    if (a) applyVerdict(a, e);
+    var a = t && t.closest ? t.closest('a') : null;
+    if (a) applyVerdict(a, e); if (a && isTop) { aimed = a.href; aimedAt = Date.now(); aims = 4; }
   }, true);
+  // The service says that a page was on its way and its connection broke before an answer (lost() there): once more, if it was a link.
+  // Several, as each try uses up one of the connections that are still open.
+  var aimed = '', aimedAt = 0, aims = 0;
+  if (isTop) Object.defineProperty(window, '__tvagain', { value: function () { var u = aimed; if (aims-- > 0 && /^https?:/.test(u) && Date.now() - aimedAt < 20000 && u.split('#')[0] !== location.href.split('#')[0]) location.href = u; } });
 
   if (!asIs) HTMLAnchorElement.prototype.click = function () {
     if (applyVerdict(this, null)) return origAnchorClick.apply(this, arguments);
   };
   if (!asIs) EventTarget.prototype.dispatchEvent = function (ev) {
-    if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected &&
-        linkVerdict(this)) {
-      report('popup link');
-      return false;
-    }
+    if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && !this.isConnected && !applyVerdict(this, null)) return false;
     return origDispatch.apply(this, arguments);
   };
 
@@ -303,6 +301,10 @@
     '#tvb-bar .url{position:relative;flex:1;height:60px;margin:0 22px 0 6px;border-radius:6px;background:#f2f6fa}#tvb-bar .mag{position:absolute;left:18px;top:13px;color:#33424d}' +
     '#tvb-bar .a{display:block;width:100%;height:60px;padding:0 70px;color:#1d2226;font-size:27px;text-align:center;overflow:hidden;text-overflow:ellipsis}#tvb-bar .a.in{text-align:left;-webkit-user-select:text}' +
     '#tvb-bar .pct{width:86px;margin-right:16px;color:#fff;font-size:25px;text-align:center}' +
+    '#tvb-bar .load{display:none;position:absolute;left:0;top:131px;width:1920px;height:10px;overflow:hidden;background:#101c26;pointer-events:none;z-index:1}#tvb-bar.up .load{top:150px}#tvb-bar .load.in,#tvb-bar .load.out,#tvb-bar .load.end{display:block}' +
+    '#tvb-bar .load i{position:absolute;left:0;top:0;width:1920px;height:10px;background:#ffc21a;transform-origin:0 0;transform:scaleX(1);will-change:transform}#tvb-bar .load b{position:absolute;left:0;top:0;width:360px;height:10px;background:linear-gradient(90deg,rgba(255,255,255,0),#fff,rgba(255,255,255,0));transform:translateX(-360px);will-change:transform}' +
+    '#tvb-bar .load.out i{animation:tvb-out 20s cubic-bezier(.1,.7,.3,1) both}#tvb-bar .load.in i{animation:tvb-in 25s cubic-bezier(.1,.7,.3,1) both}#tvb-bar .load.in b,#tvb-bar .load.out b{animation:tvb-run 1.5s linear infinite}#tvb-bar .load.end{opacity:0;transition:opacity .25s .2s}' +
+    '@keyframes tvb-out{from{transform:scaleX(.08)}to{transform:scaleX(.45)}}@keyframes tvb-in{from{transform:scaleX(.45)}to{transform:scaleX(.95)}}@keyframes tvb-run{from{transform:translateX(-360px)}to{transform:translateX(1920px)}}' +
     '#tvb-bar .on{outline:none}#tvb-bar .b.on,#tvb-bar .s.on,#tvb-bar .plus.on,#tvb-bar .x.on{background:#fff;color:#0878b4}#tvb-bar:not(.tvb-ms) .s.on,#tvb-bar:not(.tvb-ms) .plus.on,#tvb-bar:not(.tvb-ms) .x.on{box-shadow:0 0 0 3px #0878b4,0 0 0 6px #fff}#tvb-bar:not(.tvb-ms) .b.on{box-shadow:0 0 0 4px #0878b4,0 0 0 8px #fff;transform:scale(1.1);z-index:2}#tvb-bar .b.on.lit path{fill:#0878b4}#tvb-bar .b.on svg{stroke:#0878b4}#tvb-bar:not(.tvb-ms) .url.on{box-shadow:0 0 0 5px #0878b4,0 0 0 10px #fff}#tvb-bar.tvb-ms .t.on:before{background:#4d8499}#tvb-bar:not(.tvb-ms) .t.on{color:#14202a}#tvb-bar:not(.tvb-ms) .t.on:before{background:#fff;box-shadow:0 -6px 0 #0878b4 inset}' +
     '#tvb-bar .b.on:after,#tvb-bar .s.on:after,#tvb-bar .plus.on:after,#tvb-bar .x.on:after{content:attr(data-tip);position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:12px;padding:10px 20px;background:#0878b4;color:#fff;font-size:23px;line-height:1.3;white-space:nowrap;z-index:3}' +
     '#tvb-bar .s.on:after{left:auto;right:0;transform:none}#tvb-bar [data-tip=""]:after{display:none}' +
@@ -330,7 +332,7 @@
   var FULL_CSS = // also in the frames of players
     'html.tvb-theater,html.tvb-theater body{overflow:hidden!important}html [data-tvb-under]:not(#tvb-a):not(#tvb-b){visibility:hidden!important;opacity:0!important;pointer-events:none!important}' +
     'html [data-tvb-under]:not(#tvb-a) *,html [data-tvb-under]:not(#tvb-a){animation-play-state:paused!important}' +
-    'html [data-tvb-around]:not(#tvb-a):not(#tvb-b){z-index:2147483646!important;transform:none!important;perspective:none!important;filter:none!important;clip-path:none!important;contain:none!important;will-change:auto!important;opacity:1!important}';
+    'html [data-tvb-around]:not(#tvb-a):not(#tvb-b){z-index:2147483646!important;transform:none!important;perspective:none!important;filter:none!important;clip-path:none!important;contain:none!important;will-change:auto!important;opacity:1!important;border-radius:0!important}';
 
   function addStyle(css, id) {
     var root = document.documentElement;
@@ -361,12 +363,32 @@
   function sweep_(l, what) {
     for (var i = l.length - 1, e, u; i >= 0; i--) { e = l[i]; u = e.getAttribute('src'); if (!u || e.__tvs === u) continue; e.__tvs = u; if (urlBlocked(u)) { e.remove(); report(what); } }
   }
-  if (!disabled) {
-    onRoot(function () { addStyle(HIDE_CSS, 'tvb-hide'); });
-    new MutationObserver(function (muts) {
-      for (var i = 0; i < muts.length; i++) if (muts[i].addedNodes.length) { sweep_(framesIn, 'ad frame'); sweep_(scriptsIn, 'ad script'); return; }
-    }).observe(document, { childList: true, subtree: true });
+  // Pictures marked loading="lazy" are fetched by newer engines when they come near the screen. This one does not know the mark and
+  // fetches all posters of a page at once, so they are kept back here. The first 24 go through: they are in sight or soon will be.
+  // The address waits in an attribute, where it is still there when a slider copies its slides.
+  var imgsIn = document.images, imgsN = 0, lazyN = 0, kept_ = [], nearO = null, WAIT = 'data-tvb-src', imgSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  var holds_ = isTop && !asIs && !onHome && !('loading' in HTMLImageElement.prototype) && window.IntersectionObserver && imgSrc && SET.fixes !== false && lsGet('tvfix-off') !== '1';
+  function keepBack() {
+    if (!holds_ || imgsIn.length === imgsN) return; imgsN = imgsIn.length;
+    for (var i = 0, e, u; i < imgsN; i++) {
+      e = imgsIn[i]; if (e.__tvz) continue; e.__tvz = 1; u = e.getAttribute('src');
+      if (!e.hasAttribute(WAIT)) { if (!u || !/^lazy$/i.test(e.getAttribute('loading')) || /^(data|blob):/i.test(u) || e.parentNode && e.parentNode.tagName === 'PICTURE' || e.naturalWidth || ++lazyN <= 24) continue; e.setAttribute(WAIT, u); if (e.hasAttribute('srcset')) { e.setAttribute(WAIT + 'set', e.getAttribute('srcset')); e.removeAttribute('srcset'); } e.removeAttribute('src'); }
+      kept_.push(e); src_(e); if (!nearO) nearO = new IntersectionObserver(near_, { rootMargin: '150% 0px' }); nearO.observe(e);
+    }
   }
+  function src_(e) { // a script of the page that asks for the address gets it
+    Object.defineProperty(e, 'src', { configurable: true, enumerable: true, get: function () { var a = document.createElement('a'); if (e.hasAttribute('src')) return imgSrc.get.call(e); a.href = e.getAttribute(WAIT) || ''; return a.href; }, set: function (v) { e.setAttribute('src', v); letGo_(e); } });
+  }
+  function letGo_(e) {
+    var i = kept_.indexOf(e), u = e.getAttribute(WAIT), s = e.getAttribute(WAIT + 'set'); if (i >= 0) kept_.splice(i, 1); nearO.unobserve(e); delete e.src; e.removeAttribute(WAIT); e.removeAttribute(WAIT + 'set');
+    if (u && !e.hasAttribute('src')) { if (s) e.setAttribute('srcset', s); e.setAttribute('src', u); if (goneHosts[hostOf(e.src)]) follow(e); } // has one: the page gave it another picture meanwhile
+  }
+  // One of them comes near: with it go all at that height, also those further along in a slider or below in a box that scrolls by itself
+  function near_() { var h = window.innerHeight; kept_.slice().forEach(function (e) { var r = e.getClientRects()[0]; if (r && r.top < h * 2.5 && r.bottom > -h * 1.5) letGo_(e); }); }
+  if (!disabled) onRoot(function () { addStyle(HIDE_CSS, 'tvb-hide'); });
+  if (!disabled || holds_) new MutationObserver(function (muts) {
+    for (var i = 0; i < muts.length; i++) if (muts[i].addedNodes.length) { if (!disabled) { sweep_(framesIn, 'ad frame'); sweep_(scriptsIn, 'ad script'); } keepBack(); return; }
+  }).observe(document, { childList: true, subtree: true });
 
   // ---------------------------------------------------------------- pointer emulation
   function isOurs(el) { return el && el.id && el.id.indexOf('tvb-') === 0 || (el && el.closest && el.closest('#tvb-bar,#tvb-res,#tvb-scroll,#tvb-play')); }
@@ -397,9 +419,8 @@
       var p = parse(a.href);
       if (isWeb(p) && siteOf(p.hostname) !== topSite) return true;
     }
-    var empty = (el.textContent || '').trim().length < 3 &&
-      !el.querySelector('video,img,svg,canvas,iframe,button,input,select');
-    if (!empty) return false;
+    var empty = [el, el.shadowRoot].every(function (r) { return !r || (r.textContent || '').trim().length < 3 && !r.querySelector('video,img,svg,canvas,iframe,button,input,select'); }); // (players keep their film in a shadow tree)
+    if (!empty || el === theaterEl) return false;
     var z = zOf(el);
     return (z >= 1000 && fixedChain(el)) || z >= 100000 || +getComputedStyle(el).opacity < 0.05;
   }
@@ -486,6 +507,7 @@
     }
     var el = targetAt(x, y, true);
     if (!el) return;
+    if (theaterEl && theaterEl.shadowRoot && (theaterEl.contains(el) || theaterEl.shadowRoot.contains(el))) { mediaAction('toggle'); playShow(); return; } // a film in a shadow tree: some sites end it at a click, so the page does not get this one
     if (isFrameEl(el)) { forward(el, 'click', x, y); return; }
     clicked = performance.now(); pressedEl = el; if (isTop) pressed(window); else window.top.postMessage({ tvb: 'pressed' }, '*');
     fire(el, 'pointerdown', x, y);
@@ -540,7 +562,7 @@
   }
   function mediaAction(a) {
     var v = largestVideo();
-    if (!v) return;
+    if (!v) return; moved_();
     if (a === 'toggle') { if (v.paused) playVideo(v); else v.pause(); }
     else if (a === 'play') playVideo(v);
     else if (a === 'pause' || a === 'stop') v.pause();
@@ -555,6 +577,7 @@
     'padding:0!important;border:0!important;transform:none!important;z-index:2147483646!important;' +
     'background:#000!important;object-fit:contain!important;visibility:visible!important;opacity:1!important';
   function theaterOn(el) {
+    for (var top_; el.getRootNode && (top_ = el.getRootNode()) !== document && top_.host;) el = top_.host; // a film in a shadow tree: the element that holds the tree
     if (theaterEl === el) return;
     theaterOff(); addStyle(FULL_CSS, 'tvb-full');
     theaterEl = el;
@@ -702,9 +725,10 @@
       Object.defineProperty(ev, 'keyCode', { get: function () { return 13; } });
       Object.defineProperty(ev, 'which', { get: function () { return 13; } });
       ev.__tvbSynth = true;
-      if (!origDispatch.call(el, ev) && type === 'keydown') go = false;
+      if (!origDispatch.call(el, ev) && type !== 'keyup') go = false;
     });
     if (go && el !== document.body && /^(A|BUTTON|SUMMARY)$/.test(el.tagName)) el.click();
+    return go;
   }
   window.addEventListener('message', function (e) {
     if (e.data && e.data.tvb === 'enter' && e.source === window.top) synthEnter();
@@ -716,11 +740,12 @@
     var el = document.activeElement;
     if (!isEditable(el) || (el.closest && el.closest('#tvb-bar'))) return;
     if (e.keyCode === KEY.CANCEL) { el.blur(); return; }
-    synthEnter();
-    var form = el.form;
-    if (form) {
-      try { if (form.requestSubmit) form.requestSubmit(); else form.submit(); } catch (x) {}
-    }
+    if (el.tagName === 'TEXTAREA' || el.isContentEditable) { el.blur(); return; } // a text of several lines: Done only puts the keyboard away
+    var form = el.form; if (!synthEnter() || !form || !document.documentElement.contains(form)) return; // the page has seen to it
+    // as Enter does it in any browser: the form's first button is pressed; without one the page is asked, then the form goes
+    var b = [].filter.call(form.elements, function (x) { return /^(submit|image)$/.test(x.type); })[0]; if (b) { if (!b.disabled) b.click(); return; }
+    if (!form.noValidate && !form.checkValidity()) { if (form.reportValidity) form.reportValidity(); return; }
+    if (origDispatch.call(form, new Event('submit', { bubbles: true, cancelable: true }))) HTMLFormElement.prototype.submit.call(form);
   }, true);
 
   if (!isTop) {
@@ -868,14 +893,16 @@
     text = (text || '').trim();
     if (!text) return;
     var url;
+    var site_ = /^([^\s\/?#:]+)(:\d+)?([\/?#]\S*)?$/.exec(text), guess = false;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) url = text;
-    else if (/^[^\s]+\.[^\s]{2,}$/.test(text)) url = 'https://' + text;
+    else if (site_ && /^\d{1,3}(\.\d{1,3}){3}$/.test(site_[1])) url = 'http://' + text; // a device at home
+    else if (site_ && /\.([a-z\u0080-\uffff]{2,}|xn--[a-z0-9-]+)$/i.test(site_[1])) { url = 'https://' + text; guess = true; } // "3.14" is something to search for
     else url = 'https://www.google.com/search?q=' + encodeURIComponent(text);
-    visit(url);
+    visit(url, guess);
   }
   // An address of the app's own (typed, or a card of the start page) is opened by the service, as the address bar of any browser
   // does it: one request, under the right name, and the site is not told which page was open before.
-  function visit(url) { if (/^https?:/i.test(url)) tell({ go: url }); else location.href = url; }
+  function visit(url, guess) { if (/^https?:/i.test(url)) tell({ go: url, guess: guess === true }); else location.href = url; }
   window.__tvb.go = visit;
 
   /*BAR*/
@@ -886,6 +913,8 @@
   // An address of a search without Google's codes for this one visit (sxsrf, ei...). They grow old while a film is on, and a next
   // page asked for with old ones is refused with error 403; a typed search has none either.
   function plainSearch(u) { var p = parse(u); return p && /^\/search/.test(p.pathname) ? 'https://' + p.hostname + '/search?' + ['q', 'tbm', 'udm', 'tbs', 'start'].filter(function (k) { return p.searchParams.get(k); }).map(function (k) { return k + '=' + encodeURIComponent(p.searchParams.get(k)); }).join('&') : u; }
+  // a search stands among the last pages on the TV's home screen as well; src/scripts.js tells that of all other pages
+  if (isTop && isGoogle && location.pathname === '/search') window.addEventListener('load', function () { setTimeout(function () { if (!refused()) tell({ seen: { u: location.href, t: document.title || 'Google' } }); }, 1500); });
   function refusal() {
     var why = refused(), to = location.href, list; if (!why || resEl) return; if (sessionStorage.getItem('tvb-plain') === location.search) return;
     if (!/^\/search/.test(location.pathname)) { to = parse(to).searchParams.get('continue') || ''; if (!/^https:\/\/www\.google\.[a-z.]+\/search/.test(to)) to = 'https://' + location.hostname + '/'; }
@@ -930,7 +959,7 @@
   function mark() { res.row = Math.max(0, Math.min(res.row, res.items.length - 1)); var r = res.items[res.row]; res.col = Math.max(0, Math.min(res.col, r.length - 1)); light(); res.list.scrollTop = res.row < 1 ? 0 : Math.max(0, r[res.col].e.offsetTop - 300); }
   function light() { var f = resEl.querySelector('.f'); if (f) f.classList.remove('f'); res.items[res.row][res.col].e.classList.add('f'); }
   function plainPage() { if (!resEl) return; try { sessionStorage.setItem('tvb-plain', location.search); } catch (e) {} mine.splice(mine.indexOf(resEl), 1); resEl.remove(); resEl = null; typed(); cursorOn = true; drawCursor(); }
-  function resOpen() { var o = res.items[res.row][res.col]; if (o.plain) plainPage(); else if (o.back) history.back(); else if (o.own) visit(o.own); else location.href = o.u; }
+  function resOpen() { var o = res.items[res.row][res.col]; if (o.plain) plainPage(); else if (o.back) walk(-1); else visit(o.own || o.u); }
   function resKey(code) {
     if (code === KEY.UP && !res.row) { var f = resEl.querySelector('.f'); if (f) f.classList.remove('f'); openBar(); return true; }
     if (code === KEY.UP) res.row--; else if (code === KEY.DOWN) res.row++; else if (code === KEY.LEFT) res.col--; else if (code === KEY.RIGHT) res.col++; else if (code === KEY.CHDOWN) res.row += 4; else if (code === KEY.CHUP) res.row = Math.max(1, res.row - 4); else return undefined;
@@ -970,7 +999,7 @@
     }, t); });
     setTimeout(function () { var r = e.getBoundingClientRect(), n = document.elementFromPoint(innerWidth / 2, 12); step('after a press: ours ' + theaterActive + ', native ' + !!document.webkitFullscreenElement + ', ' + name_(e) + ' ' + [r.left, r.top, r.width, r.height].map(Math.round).join() + ' of ' + innerWidth + 'x' + innerHeight + ', at the top ' + name_(n)); }, 1800);
   }
-  var looked = 0; setInterval(function () { fills('look'); }, 1000);
+  var looked = 0; setInterval(function () { fills('look'); if (kept_.length) { imgsN = -1; keepBack(); } }, 1000); // (a copy may have come for each picture that went)
   // Sites move from one ending to the next (.nl, then .is) and leave the addresses of their pictures and styles behind. When the
   // old one does not answer, they are asked for where the page is now: the same name with the page's own ending.
   var goneHosts = {}, anyGone = false, came = {}; // came: hosts that have sent a picture
@@ -985,7 +1014,7 @@
   function hostOf(u) { return /^https?:\/\/([^\/:?#]+)/.test(u || '') ? RegExp.$1 : ''; }
   function giveUp(h) { if (!goneHosts[h]) { goneHosts[h] = anyGone = true; try { sessionStorage.setItem('tvb-gone', Object.keys(goneHosts).join()); } catch (e) {} } }
   function pictures(first) { // first: nothing is known to be goneHosts yet, but a picture may wait for a long time before it fails
-    var l = document.images, got = came, slow = [], i, h; for (i = 0; i < l.length; i++) { h = hostOf(l[i].currentSrc || l[i].src); if (!h || l[i].__tvmoved) continue; if (l[i].naturalWidth) got[h] = true; else if (goneHosts[h]) follow(l[i]); else if (first && !l[i].complete && movedTo(l[i].src)) slow.push(l[i]); }
+    var l = document.images, got = came, slow = [], i, h; for (i = 0; i < l.length; i++) { h = hostOf(l[i].currentSrc || l[i].src); if (!h || l[i].__tvmoved || l[i].hasAttribute(WAIT)) continue; if (l[i].naturalWidth) got[h] = true; else if (goneHosts[h]) follow(l[i]); else if (first && !l[i].complete && movedTo(l[i].src)) slow.push(l[i]); }
     if (first || anyGone) [].forEach.call(document.querySelectorAll('link[rel~="stylesheet"]'), function (e) { if (!e.sheet) follow(e); }); // the page stays white until they have come
     slow.forEach(function (e) { var h = hostOf(e.currentSrc || e.src); if (!got[h]) { giveUp(h); follow(e); } });
   }
@@ -999,8 +1028,8 @@
   // How this TV copes with the page, in figures only (no address): goes to the service, which passes it on with the check for
   // updates to the own computer. s: ms our start took, l: ms for the layout and how often, p: pictures a second of the pointer
   function tellSpeed() {
-    var f = window.__tvfix && __tvfix.stats || {}; if (onHome || !window.__tvsay) return;
-    window.__tvsay({ speed: { s: Math.round(window.__tvb.ms || 0), l: (f.ms || 0) + '/' + (f.passes || 0), p: pics.n ? Math.round(1000 * pics.n / pics.ms) : 0, k: pics.stuck, n: document.getElementsByTagName('*').length } });
+    var f = window.__tvfix && __tvfix.stats || {}; if (onHome) return;
+    tvsay({ speed: { s: Math.round(window.__tvb.ms || 0), l: (f.ms || 0) + '/' + (f.passes || 0), p: pics.n ? Math.round(1000 * pics.n / pics.ms) : 0, k: pics.stuck, c: (f.conv || 0) + '/' + (f.kept || 0), n: document.getElementsByTagName('*').length, d: window.__tvhalt ? 1 : 0 } });
   }
   setTimeout(tellSpeed, 15000); setInterval(function () { if (pics.n > 60) { tellSpeed(); pics = { n: 0, ms: 0, stuck: 0 }; } }, 20000);
   function leaveFull() { if (!document.webkitFullscreenElement) return false; document.webkitExitFullscreen(); return true; } // the player's own full screen
@@ -1084,7 +1113,7 @@
     switch (code) {
       case KEY.RED: openBar(); return true;
       case KEY.GREEN: setCursor(!cursorOn); return true;
-      case KEY.YELLOW: history.back(); return true;
+      case KEY.YELLOW: walk(-1); return true;
       case KEY.BLUE: toggleTheater(); return true;
       case KEY.PLAYPAUSE: sendMedia('toggle'); return true;
       case KEY.PLAY: sendMedia('play'); return true;
@@ -1157,7 +1186,9 @@
       }).join('') + '<i></i>';
     shape = function (k) { if (k !== cur.kind) { cur.kind = k; drawCursor(); } };
     if (onHome && SET.remote !== 'pointer') cursorOn = false; else place(cur.el);
-    drawBar(); drawCursor(); requestAnimationFrame(checkSize); // the size was worked out beforehand: see whether it is so
+    drawBar(); drawCursor();
+    // the size was worked out beforehand: see whether it is so, once the page is there. Earlier the engine would lay it out only for that
+    var seen_ = false, see = function () { if (!seen_) { seen_ = true; requestAnimationFrame(function () { setTimeout(checkSize, 0); }); } }; if (document.readyState === 'complete') see(); else { window.addEventListener('load', see); setTimeout(see, 4000); }
   }
   (function wait() { early(); if (cur.el) return; var o = new MutationObserver(function () { if (document.body) { o.disconnect(); early(); } }); o.observe(document, { childList: true, subtree: true }); })();
   onReady(function () {

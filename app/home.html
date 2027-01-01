@@ -109,7 +109,7 @@
     { id: 'wikipedia', u: 'https://tr.wikipedia.org/', t: 'Vikipedi' }
   ];
 
-  function get(p, f) { var x = new XMLHttpRequest(); x.open('GET', p); x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (f) f(r); }; x.onerror = function () { if (f) f(null); }; x.send(); }
+  function get(p, f) { var x = new XMLHttpRequest(); x.open('GET', p); x.setRequestHeader('X-TVWeb', '__OWN__'); x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (f) f(r); }; x.onerror = function () { if (f) f(null); }; x.send(); }
   function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
   function day(t) { t = new Date(t); return ('0' + t.getDate()).slice(-2) + '.' + ('0' + (t.getMonth() + 1)).slice(-2) + '.' + t.getFullYear(); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -177,7 +177,7 @@
       [__T('Page fixes'), __T('Repairs the layout of sites that are made for newer browsers.'), 'fixes', USE]]],
     [__T('Privacy & Security'), [
       [__T('Ad and pop-up blocker'), __T('The shield in the bar switches it for the open site only.'), 'ads', USE],
-      [__T('Last pages on the TV\u2019s home screen'), __T('Pictures above the icon of TV Web. Pages of secret tabs are never among them. A change can take ten minutes.'), 'tiles', USE],
+      [__T('Last pages on the TV\u2019s home screen'), __T('Pictures above the icon of TV Web, searches too. Pages of secret tabs are never among them. A change can take ten minutes.'), 'tiles', USE],
       [__T('Clear history'), __T('Opened pages and most visited sites. Bookmarks stay.'), function () { get('/history?clear=1', function () { past = []; recent = []; note(__T('The history is empty now.')); }); }, __T('Clear history')],
       [__T('Clear cookies and stored pages'), __T('Signs you out of all sites.'), function () { get('/settings?clear=cookies', function () { note(__T('Cookies and stored pages are gone.')); }); }, __T('Clear cookies')]]],
     [__T('Remote guide'), [
@@ -254,7 +254,7 @@
   // sites kept by an earlier version
   try { var was = JSON.parse(localStorage.getItem('tvb-bookmarks') || '[]'); localStorage.removeItem('tvb-bookmarks'); was.filter(function (b) { return !/^https:\/\/(www\.(google\.com\/|tabii\.com\/tr|dailymotion\.com\/tr|ntv\.com\.tr\/)|archive\.org\/details\/feature_films)$/.test(b.u); }).forEach(function (b) { get('/marks?add=' + encodeURIComponent(b.u) + '&t=' + encodeURIComponent(b.t)); }); } catch (e) {}
   var tile = /^#open=(https?%3A.+)$/i.exec(location.hash); if (tile) { try { tile = decodeURIComponent(tile[1]); } catch (e) { tile = null; } history.replaceState(null, '', 'home.html'); } // a tile of the home screen: opened as soon as the app is ready
-  where = location.hash.slice(1); if (where === 'crash') { where = ''; note(__T('That page was too much for this TV and has been closed.')); } if (where === 'failed') { where = ''; history.replaceState(null, '', 'home.html'); note(__T('The new version did not start. TV Web goes on with the one before.')); } if (!NAMES[where]) where = '';
+  where = location.hash.slice(1); if (where === 'crash') { where = ''; history.replaceState(null, '', 'home.html'); note(__T('That page was too much for this TV and has been closed.')); } if (where === 'failed') { where = ''; history.replaceState(null, '', 'home.html'); note(__T('The new version did not start. TV Web goes on with the one before.')); } if (!NAMES[where]) where = '';
   draw(); var left = 4; function got() { if (!--left) { var on = document.querySelector('.fo.on'); draw(!!page.querySelector('.fo.on')); if (!on) start(); } }
   get('/history', function (r) { past = r || []; got(); }); get('/recent', function (r) { recent = r || []; got(); }); get('/marks', function (r) { marks = r || []; got(); }); get('/settings', function (r) { info = r; got(); });
   get('/update', function (r) { if (r && r.version) { update = r.version; draw(!!page.querySelector('.fo.on')); } });

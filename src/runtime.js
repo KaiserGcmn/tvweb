@@ -7,6 +7,11 @@
   def('_tvr', function (s, not) { var r = {}; not = not.map(function (k) { return typeof k === 'symbol' ? k : String(k); }); Reflect.ownKeys(Object(s)).forEach(function (k) { if (not.indexOf(k) < 0 && Object.prototype.propertyIsEnumerable.call(s, k)) r[k] = s[k]; }); return r; });
   def('_tvd', function (o, k, v) { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); });
   def('_tvf', function (o, k, v) { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: true }); });
+  def('_tvw', function (o, k, v) { if (k in o) w._tvf(o, k, v); else o[k] = v; }); // a field: never into a setter further up
+  def('_tvoa', function (kind) { // the same as _tvo, for objects with getters: those of the parts marked 1 stay getters
+    var t = arguments[1]; for (var i = 2; i < arguments.length; i++) { var s = arguments[i], l; if (s === null || s === undefined) continue; s = Object(s); l = Reflect.ownKeys(s); l.forEach(function (k) { var d = Object.getOwnPropertyDescriptor(s, k); if (d && d.enumerable) Object.defineProperty(t, k, kind.charAt(i - 1) === '1' ? d : { value: s[k], writable: true, configurable: true, enumerable: true }); }); } return t;
+  });
+  def('_tvt', function (c, r) { Object.defineProperty(c, 'raw', { value: Object.freeze(r) }); return Object.freeze(c); }); // the text of a tagged template
   def('_tvs', function (c, k) { c[k](); return c; });
   // whole numbers only, exact up to 2^53: enough for scripts that merely mention BigInt
   if (!w.BigInt) { var BI = function BigInt(v) { var n = typeof v === 'string' ? Number(v.trim() || 0) : Number(v); if (n !== n) throw new SyntaxError('Cannot convert ' + v + ' to a BigInt'); if (n % 1) throw new RangeError('The number ' + v + ' is not an integer'); return n; }; BI._tv = true; BI.asUintN = function (b, n) { var m = Math.pow(2, b); return ((n % m) + m) % m; }; BI.asIntN = function (b, n) { var m = Math.pow(2, b), r = ((n % m) + m) % m; return r >= m / 2 ? r - m : r; }; def('BigInt', BI); }
@@ -34,7 +39,7 @@
     def('RegExp', W);
   }
   var AI = Symbol.asyncIterator;
-  def('_tvai', function (o) { var m = AI && o[AI], it; if (m) return m.call(o); it = o[Symbol.iterator](); function f(r) { return Promise.resolve(r.value).then(function (v) { return { value: v, done: r.done }; }); } return { next: function (v) { try { return f(it.next(v)); } catch (e) { return Promise.reject(e); } }, return: function (v) { return it.return ? f(it.return(v)) : Promise.resolve({ value: v, done: true }); } }; });
+  def('_tvai', function (o) { var m = AI && o[AI], it; if (m !== undefined && m !== null) return m.call(o); it = o[Symbol.iterator](); function f(r) { return Promise.resolve(r.value).then(function (v) { return { value: v, done: r.done }; }); } return { next: function (v) { try { return f(it.next(v)); } catch (e) { return Promise.reject(e); } }, return: function (v) { try { return it.return ? f(it.return(v)) : Promise.resolve({ value: v, done: true }); } catch (e) { return Promise.reject(e); } }, throw: function (v) { try { if (it.throw) return f(it.throw(v)); if (it.return) it.return(); return Promise.reject(new TypeError('The iterator has no throw method')); } catch (e) { return Promise.reject(e); } } }; });
   // the objects behind async generators, which some libraries look up
   var AP = {}, GP = Object.create(AP), FP = Object.create(Function.prototype); Object.defineProperty(AP, AI, { value: function () { return this; }, writable: true, configurable: true }); Object.defineProperty(FP, 'prototype', { value: GP, configurable: true });
   def('_tvaf', function (f) { Object.setPrototypeOf(f, FP); f.prototype = Object.create(GP); return f; });
@@ -42,8 +47,8 @@
     var g = gf.apply(this, arguments), q = [], busy = false, sub = null, me = Object.create(GP);
     function run() { if (busy || !q.length) return; busy = true; var j = q[0]; if (sub) { subs(j[0], j[1]); return; } step(j[0], j[1]); }
     function done(ok, v, d) { var j = q.shift(); busy = false; if (ok) j[2]({ value: v, done: d }); else j[3](v); run(); }
-    function step(k, v) { var r; try { r = g[k](v); } catch (e) { done(false, e); return; } if (r.done) { Promise.resolve(r.value).then(function (x) { done(true, x, true); }, function (e) { done(false, e); }); return; } var t = r.value[0]; if (t === 2) { sub = w._tvai(r.value[1]); subs('next'); return; } Promise.resolve(r.value[1]).then(function (x) { if (t) done(true, x, false); else step('next', x); }, function (e) { step('throw', e); }); }
-    function subs(k, v) { var s = sub; if (!s[k]) { sub = null; step(k, v); return; } Promise.resolve(s[k](v)).then(function (r) { if (r.done) { sub = null; step(k === 'return' ? 'return' : 'next', r.value); } else done(true, r.value, false); }, function (e) { sub = null; step('throw', e); }); }
+    function step(k, v) { var r; try { r = g[k](v); } catch (e) { done(false, e); return; } if (r.done) { Promise.resolve(r.value).then(function (x) { done(true, x, true); }, function (e) { done(false, e); }); return; } var t = r.value[0]; if (t === 2) { try { sub = w._tvai(r.value[1]); if (!sub || typeof sub.next !== 'function') throw new TypeError('Not an iterator'); } catch (e) { sub = null; step('throw', e); return; } subs('next'); return; } Promise.resolve(r.value[1]).then(function (x) { if (t) done(true, x, false); else step('next', x); }, function (e) { step('throw', e); }); }
+    function subs(k, v) { var s = sub; if (!s[k]) { sub = null; step(k, v); return; } var p; try { p = Promise.resolve(s[k](v)).then(function (r) { if (r === null || typeof r !== 'object' && typeof r !== 'function') throw new TypeError(r + ' is not an object'); return { done: r.done, value: r.value }; }); } catch (e) { sub = null; step('throw', e); return; } p.then(function (r) { if (r.done) { sub = null; step(k === 'return' ? 'return' : 'next', r.value); } else done(true, r.value, false); }, function (e) { sub = null; step('throw', e); }); }
     ['next', 'throw', 'return'].forEach(function (k) { me[k] = function (v) { return new Promise(function (a, b) { q.push([k, v, a, b]); run(); }); }; }); return me;
   }; });
 })();

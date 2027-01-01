@@ -12,7 +12,8 @@ wgt = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.split('?')[0] == '/tvweb.json':
-            body, kind = json.dumps({'version': zipfile.ZipFile(wgt).read('service/version.txt').decode().strip()}).encode(), 'application/json'
+            with zipfile.ZipFile(wgt) as z:
+                body, kind = json.dumps({'version': z.read('service/version.txt').decode().strip()}).encode(), 'application/json'
         elif self.path == '/TVWeb.wgt':
             body, kind = wgt.read_bytes(), 'application/octet-stream'
         elif self.path == '/TVWeb.update' and wgt.with_suffix('.update').exists():
@@ -27,7 +28,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        size = int(self.headers.get('Content-Length') or 0)
+        size = self.headers.get('Content-Length') or ''
+        size = int(size) if size.isdecimal() else 0
         if self.path != '/report' or not 0 < size <= 300000 or not ipaddress.ip_address(self.client_address[0]).is_private:
             self.send_error(404)
             return
@@ -38,7 +40,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         folder = pathlib.Path(__file__).with_name('reports')
         folder.mkdir(exist_ok=True)
-        (folder / time.strftime('%Y%m%d-%H%M%S.json')).write_text(json.dumps(report, indent=1, ensure_ascii=False))
+        name = folder / time.strftime('%Y%m%d-%H%M%S.json')
+        while name.exists(): # two within one second
+            name = name.with_name(name.stem + '-2.json')
+        name.write_text(json.dumps(report, indent=1, ensure_ascii=False))
         for old in sorted(folder.glob('*.json'))[:-20]:
             old.unlink()
         self.send_response(200)

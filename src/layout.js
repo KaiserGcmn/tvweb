@@ -7,7 +7,7 @@
   window.__tvfix = { stats: S };
   try { if (window.__tvset && __tvset.fixes === false || localStorage.getItem('tvfix-off') === '1') return; } catch (e) {}
   if (!window.CSS || !CSS.supports || (CSS.supports('display', 'grid') && CSS.supports('inset', '0') && CSS.supports('aspect-ratio', '1'))) return;
-  var doc = document, NEED = /grid|gap|inset|aspect-ratio|(margin|padding|border)-(inline|block)|(inline|block)-size|place-|:is\(|:where\(|:focus-visible|:fullscreen|::placeholder|clamp\(|\bm(in|ax)\(|@layer|@property|@media[^{]*[<>]|[dsl]v[hw]\b|oklch|oklab|color-mix|#[0-9a-f]{8}\b|#[0-9a-f]{4}\b|(rgb|hsl)a?\(\s*[^\s,)]+\s+[^\s,]|(rgb|hsl)\(\s*var\(|(^|[{;\s])(translate|scale|rotate|mask|appearance)[a-z-]*\s*:|space-evenly|\benv\(|overflow[-xy]*:\s*clip|&/i;
+  var doc = document, NEED = /grid|gap|inset|aspect-ratio|(margin|padding|border)-(inline|block)|(inline|block)-size|place-|:is\(|:where\(|:focus-visible|:fullscreen|::placeholder|clamp\(|\bm(in|ax)\(|@layer|@property|@media[^{]*[<>]|[dsl]v[hw]\b|oklch|oklab|color-mix|light-dark|#[0-9a-f]{8}\b|#[0-9a-f]{4}\b|(rgb|hsl)a?\(\s*[^\s,)]+\s+[^\s,]|(rgb|hsl)\(\s*var\(|(^|[{;\s])(translate|scale|rotate|mask|appearance)[a-z-]*\s*:|space-evenly|\benv\(|overflow[-xy]*:\s*clip|&/i;
 
   // ------------------------------------------------------------ text helpers
   function splitTop(s, sep) {
@@ -40,7 +40,7 @@
 
   // ------------------------------------------------------------ parser
   function parse(css) {
-    css = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--|-->/g, '');
+    css = css.replace(/"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|\/\*[\s\S]*?\*\/|<!--|-->/g, function (m) { var c = m.charCodeAt(0); return c === 34 || c === 39 ? m : ''; }); // a text may hold the signs of a comment, as image/* in a drawing
     var i = 0, n = css.length, mark = /[\\"'(){};]/g; // from one sign that matters to the next
     function block() {
       var items = [], b = i, d = 0, c, t;
@@ -73,7 +73,7 @@
   var wide = 0, tall = 0;
   function vw_() { if (!wide) size_(); return wide; }
   function vh_() { if (!wide) size_(); return tall; }
-  function size_() { var o = window.__tvset, z = window === window.top && !!o && ((o.sizes || {})[location.hostname] || o.size) / 100; if (z && !doc.body && screen.width) { wide = Math.round(screen.width / z); tall = Math.round(screen.height / z); } else { wide = window.innerWidth; tall = window.innerHeight; } }
+  function size_() { var o = window.__tvset, z = window === window.top && !!o && ((o.sizes || {})[location.hostname] || o.size) / 100; if (z && screen.width && !full_()) { wide = Math.round(screen.width / z); tall = Math.round(screen.height / z); } else { wide = window.innerWidth; tall = window.innerHeight; } }
   window.addEventListener('resize', function () { wide = window.innerWidth; tall = window.innerHeight; }, true);
   function px(expr) { // absolute length in px, or null
     var i = 0, s = expr, bad = false;
@@ -141,7 +141,8 @@
     if (/[dsl]v[hw]/i.test(v)) v = v.replace(/(\d)[dsl](v[hw])\b/gi, '$1$2');
     if (v.indexOf('(') < 0) return v;
     // the regular expression may take one character before the name, which has to stay
-    var re = /((?:rgb|hsl)a?|oklch|oklab|color-mix|clamp|min|max|env)\(/i, from = 0, m, a, e, inner, r, st;
+    if (/gradient\(/i.test(v)) v = v.replace(/([(\s])\s*in\s+(?:(?:ok)?(?:lab|lch)|srgb(?:-linear)?|hsl|hwb|xyz)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?(?=[\s,])/gi, '$1').replace(/gradient\(\s*,/gi, 'gradient(');
+    var re = /((?:rgb|hsl)a?|oklch|oklab|color-mix|clamp|min|max|env|light-dark)\(/i, from = 0, m, a, e, inner, r, st;
     while ((m = re.exec(v.slice(from)))) {
       st = from + m.index;
       if (st && /[\w-]/.test(v.charAt(st - 1))) { from = st + m[0].length; continue; }
@@ -152,10 +153,21 @@
     }
     return v;
   }
+  // What a variable is worth, as the style sheet at hand says it first. Only to find out which term of a min() or max() wins: the term itself
+  // stays as it is written.
+  var src_ = '', vars_ = null;
+  function from_(css) { src_ = css; vars_ = null; }
+  function worth(x, deep) {
+    if (x.indexOf('%') >= 0) return null; if (x.indexOf('var(') < 0) return px(x); if (deep > 8) return null;
+    if (!vars_) { vars_ = {}; var r = /(--[\w-]+)\s*:\s*([^;{}]+)/g, m; while ((m = r.exec(src_))) if (!(m[1] in vars_)) vars_[m[1]] = m[2].trim(); }
+    var i = x.indexOf('var('), e = closing(x, i + 3); if (e < 0) return null; var p = splitTop(x.slice(i + 4, e), ','), v = vars_[p[0].trim()]; if (v === undefined) v = p.slice(1).join(',').trim();
+    return v ? worth(x.slice(0, i) + '(' + v + ')' + x.slice(e + 1), (deep || 0) + 1) : null;
+  }
+  function sum_(r) { return !/[-+*\/]\s/.test(r) || /^(calc|var)\(/.test(r) && closing(r, r.indexOf('(')) === r.length - 1 ? r : 'calc(' + r + ')'; }
   function call(n, a) {
     if (/^(rgb|hsl|ok)/.test(n)) return colour(n, a);
     var p = splitTop(a, ',').map(function (x) { return x.trim(); }), r;
-    if (n === 'env') return p.length > 1 ? p.slice(1).join(',') : '0px';
+    if (n === 'light-dark') return p[0]; if (n === 'env') return p.length > 1 ? p.slice(1).join(',') : '0px';
     if (n === 'color-mix') {
       var c = splitTop(p[1] || '', ' '), k = splitTop(p[2] || '', ' '), w = parseFloat(c[1]), col;
       if (k[0] !== 'transparent' && c[0] !== 'transparent') return (isNaN(w) || w >= 50 ? c : k)[0] || null;
@@ -167,11 +179,16 @@
       return w < 15 ? 'transparent' : col;
     }
     r = px(n + '(' + a + ')'); if (r !== null) return r + 'px';
-    if (n === 'clamp') return /[-+*\/]\s/.test(p[1]) && !/^calc|^var/.test(p[1]) ? 'calc(' + p[1] + ')' : p[1];
+    if (a.indexOf('var(') >= 0) {
+      var is = p.map(function (x) { return worth(x, 0); }), best = is.indexOf(null) >= 0 ? -1 : n === 'clamp' ? (is[1] < is[0] ? 0 : is[1] > is[2] ? 2 : 1) : is.indexOf(Math[n].apply(Math, is));
+      if (best >= 0) return sum_(p[best]);
+    }
+    if (n === 'clamp') return sum_(p[1]);
+    if (n === 'max') { r = p.filter(function (x) { return !/^0[a-z]*$/.test(x); }); if (r.length) p = r; } // a zero only keeps the rest from going below it
     // a percentage takes part: at TV width the fixed one is the smaller, the percentage the larger
     var fix = p.filter(function (x) { return x.indexOf('%') < 0; }), pc = p.filter(function (x) { return x.indexOf('%') >= 0; });
     r = (n === 'min' ? fix[0] || pc[0] : pc[0] || fix[0]) || p[0];
-    return /[-+*\/]\s/.test(r) && !/^calc|^var/.test(r) ? 'calc(' + r + ')' : r;
+    return sum_(r);
   }
 
   // ------------------------------------------------------------ declarations
@@ -232,9 +249,8 @@
     if (k === 'appearance') return [['-webkit-appearance', v]];
     if (k === 'background-clip' && v === 'text') return [['-webkit-background-clip', 'text']];
     if (/^overflow/.test(k)) { a = v.replace(/clip/g, 'hidden').split(/\s+/); return a.length > 1 ? [['overflow-x', a[0]], ['overflow-y', a[1]]] : [[k, a[0]]]; }
-    if (k === 'translate') { if (v === 'none') return []; return [['transform', 'translate(' + splitTop(v, ' ').slice(0, 2).join(',') + ')']]; }
-    if (k === 'scale') { if (v === 'none') return []; return [['transform', 'scale(' + splitTop(v, ' ').slice(0, 2).join(',') + ')']]; }
-    if (k === 'rotate') { if (v === 'none') return []; return [['transform', 'rotate(' + v + ')']]; }
+    if (k === 'translate' || k === 'scale') return [['transform', v === 'none' ? v : k + '(' + splitTop(v, ' ').slice(0, 2).join(',') + ')']];
+    if (k === 'rotate') return [['transform', v === 'none' ? v : 'rotate(' + v + ')']];
     if (/^(max-|min-)?(width|height)$/.test(k) && v === 'stretch') v = '-webkit-fill-available';
     return [[p, v]];
   }
@@ -298,7 +314,7 @@
   // ------------------------------------------------------------ rules
   var want = { g: [], q: [] }, seen = {};
   function collect(k, sels) { sels.forEach(function (s) { s = s.replace(/::?(before|after|-webkit-[\w-]+|first-l\w+|selection|backdrop)\b.*$/, ''); if (!s || !valid(s)) return; if (note && !note.had[k + s]) { note.had[k + s] = 1; note[k].push(s); } wanted(k, s); }); }
-  function wanted(k, s) { if (!seen[k + s]) { whole = true; seen[k + s] = 1; want[k].push(s); } }
+  function wanted(k, s) { if (!seen[k + s]) { whole = hard = true; seen[k + s] = 1; want[k].push(s); } }
   var note = null; // what one style sheet adds, to be kept with it
   function media(q) {
     if (!/[<>]/.test(q)) return q;
@@ -316,12 +332,20 @@
     if (!empty_) empty_ = setTimeout(function () { empty_ = 0; done_ = Object.create(null); kept = 0; }, 12000); // the memory is needed for the film
   }
   function body(items) {
-    var out = [], g = false, q = false, v = false, i, k, o;
+    var out = [], g = false, q = false, v = false, m = false, i, k, o;
     for (i = 0; i < items.length; i++) {
       if (typeof items[i] !== 'string') continue; o = done_[items[i]]; if (!o) { o = done_[items[i]] = one(items[i]); kept++; }
-      g = g || o.g; q = q || o.q; v = v || o.v; for (k = 0; k < o.out.length; k++) out.push(o.out[k]);
+      g = g || o.g; q = q || o.q; v = v || o.v; m = m || o.m; for (k = 0; k < o.out.length; k++) out.push(o.out[k]);
     }
+    if (m) out = moved(items, out);
     return { css: out.join(';'), g: g, q: q, v: v, list: out };
+  }
+  // translate, rotate and scale of one rule are one transform here, in the order in which the engine would apply them
+  function moved(items, out) {
+    var had = {}, n = 0, imp = '', all;
+    items.forEach(function (t) { var m = typeof t === 'string' && /^\s*(translate|rotate|scale|transform)\s*:/i.exec(t), o; if (!m) return; o = /^transform:(.*?)(!important)?$/.exec(one(t).out[0].replace(/^\s*transform\s*:\s*/i, 'transform:').replace(/\s*!\s*important\s*$/i, '!important')); if (!o) return; m = m[1].toLowerCase(); if (!had[m]) n++; had[m] = o[1].trim(); imp = imp || o[2] || ''; });
+    if (n < 2) return out; all = ['translate', 'rotate', 'scale', 'transform'].map(function (k) { return had[k] === 'none' ? '' : had[k] || ''; }).filter(Boolean).join(' ');
+    return out.filter(function (t) { return !/^\s*transform\s*:/i.test(t); }).concat('transform:' + (all || 'none') + imp);
   }
   // most declarations stay as they are: those without a function, a colour with four or eight digits, and one of these names
   var PLAIN = /^(?!--|display|grid|(?:row-|column-)?gap|place-|align-|justify-|inset|mask|appearance|background-clip|overflow|translate|scale|rotate|aspect-ratio|(?:scroll-)?(?:margin|padding)-(?:i|b)[nl]|border-(?:s|e|i|bl)|(?:min-|max-)?(?:inline|block)-size)[a-z-]+\s*:(?!.*(?:stretch|\d[dsl]v[hw]))[^(#]*(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})(?![\w-])[^(#]*)*$/i;
@@ -334,7 +358,7 @@
         if (d[0].slice(0, 5) === '--tv-') { v_ = true; if (/^--tv-(g|rg|cg|c)$/.test(d[0])) g = true; else if (d[0] === '--tv-q') q = true; }
         out.push(d[0] + ':' + (d[1] || (/^--/.test(d[0]) ? ' ' : '')) + imp); // "--x: ;" is a value of its own: without the space the variable is gone, and all that uses it
       });
-      return { out: out, g: g, q: q, v: v_ };
+      return { out: out, g: g, q: q, v: v_, m: /^(translate|rotate|scale)$/i.test(p) };
   }
   // The values for grids and gaps go to marked elements only, see mark() below. All these rules get the same sign added, so their order stays
   function isOurs_(d) { return d.charCodeAt(0) === 45 && d.slice(0, 5) === '--tv-'; }
@@ -354,7 +378,7 @@
     items.forEach(function (r) {
       if (typeof r === 'string') {
         if (up) return;
-        if (/^@import/i.test(r)) ctx.imports += r + ';';
+        if (/^@import/i.test(r)) ctx.imports += r.replace(/^(@import\s+(?:url\((?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'))\s*layer\b(\s*\([^)]*\))?/i, '$1').replace(/\s+supports\((?:[^()]|\([^()]*\))*\)/i, '') + ';'; // else the engine takes them for the name of a screen and leaves the file out
         else if (/^@layer/i.test(r)) r.slice(6).split(',').forEach(function (n) { n = n.trim(); if (ctx.order.indexOf(n) < 0) ctx.order.push(n); });
         return;
       }
@@ -385,7 +409,7 @@
     return out;
   }
   function rewrite(css, flat) {
-    var ctx = blank_(flat), main; ready_(); main = rules(parse(css), null, ctx); return joined(ctx, main);
+    var ctx = blank_(flat), main; ready_(); from_(css); main = rules(parse(css), null, ctx); return joined(ctx, main);
   }
   function blank_(flat) { return { imports: '', order: [], layers: {}, props: '', flat: flat }; }
   function joined(ctx, main) {
@@ -397,26 +421,33 @@
   var STORE = 'http://127.0.0.1:8099/css?k=', shut = false;
   function key_(css) { // null: too short to be worth it, or too long
     var n = css.length, i, c, a = 5381, b = 52711; if (n < 4000 || n > 6e5) return null; for (i = 0; i < n; i++) { c = css.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b ^ c, 0x01000193); }
-    return [n, a >>> 0, b >>> 0, rootPx, vw_(), vh_()].join('-');
+    return [n, a >>> 0, b >>> 0, rootPx, vw_(), vh_(), '__CONVERTER__'].join('-'); // the last one is another number for each version of this file (build.js)
   }
   function unpack(v) { var i = v.indexOf('\n'), r = JSON.parse(v.slice(0, i)); r.g.forEach(function (s) { wanted('g', s); }); r.q.forEach(function (s) { wanted('q', s); }); S.kept = (S.kept || 0) + 1; return v.slice(i + 1); }
-  function visit_(k) { try { var v = sessionStorage.getItem('tvb-css ' + k); return v ? unpack(v) : null; } catch (e) { return null; } }
-  function keepCss(k, v, here) { setTimeout(function () {
-    try { var all = 0, i, x; for (i = 0; i < sessionStorage.length; i++) { x = sessionStorage.key(i); if (x.slice(0, 8) === 'tvb-css ') all += sessionStorage.getItem(x).length; } if (all + v.length < 1.2e6) sessionStorage.setItem('tvb-css ' + k, v); } catch (e) {}
-    if (!here && !shut) try { var q = new XMLHttpRequest(); q.open('POST', STORE + k); q.send(v); } catch (e) {}
-  }, 3000); }
+  function visit_(k) { try { var v = sessionStorage.getItem('tvb-css ' + k); if (v && !dueT && sessionStorage.getItem(DUE)) dueT = setTimeout(keepAll, 3000); return v ? unpack(v) : null; } catch (e) { return null; } }
+  // Kept as soon as the page has calmed down or is left: who goes from page to page quickly would else have everything converted each time.
+  // What could not be handed to the service any more is noted, and the next page of the site does it.
+  var due_ = [], dueT = 0, DUE = 'tvb-css-due';
+  function put_(k, v) { try { var all = 0, i, x; for (i = 0; i < sessionStorage.length; i++) { x = sessionStorage.key(i); if (x.slice(0, 8) === 'tvb-css ') all += sessionStorage.getItem(x).length; } if (all + v.length < 1.2e6) { sessionStorage.setItem('tvb-css ' + k, v); return true; } } catch (e) {} return false; }
+  function hand_(k, v) { if (!shut) try { var q = new XMLHttpRequest(); q.open('POST', STORE + k); q.send(v); } catch (e) {} }
+  function keepAll(leaving) {
+    clearTimeout(dueT); dueT = 0; var l = due_, left = []; due_ = []; l.forEach(function (d) { var in_ = put_(d.k, d.v); if (d.here) return; if (!leaving) hand_(d.k, d.v); else if (in_) left.push(d.k); });
+    try { if (leaving) { if (left.length) sessionStorage.setItem(DUE, left.join(' ')); return; } var o = sessionStorage.getItem(DUE); if (o) { sessionStorage.removeItem(DUE); o.split(' ').forEach(function (k) { var v = sessionStorage.getItem('tvb-css ' + k); if (v) hand_(k, v); }); } } catch (e) {}
+  }
+  function keepCss(k, v, here) { due_.push({ k: k, v: v, here: here }); if (!dueT) dueT = setTimeout(keepAll, 3000); }
+  window.addEventListener('pagehide', function () { if (due_.length) keepAll(true); });
   function noted_(f) { var n = note = { g: [], q: [], had: {} }, r; try { r = f(); } finally { note = null; } return { n: n, r: r }; }
   function packed_(n, r) { return JSON.stringify({ g: n.g, q: n.q }) + '\n' + r; }
   function kept_(css) { // at once, for a style sheet that stands in the page
     var k = key_(css), r, q, v; if (!k) return rewrite(css); r = visit_(k); if (r !== null) return r;
     if (!shut) try { q = new XMLHttpRequest(); q.open('GET', STORE + k, false); q.send(); if (q.status === 200 && q.responseText) { v = q.responseText; r = unpack(v); keepCss(k, v, true); return r; } } catch (e) { shut = true; }
-    r = noted_(function () { return rewrite(css); }); keepCss(k, packed_(r.n, r.r)); return r.r;
+    q = performance.now(); r = noted_(function () { return rewrite(css); }); S.conv = Math.round((S.conv || 0) + performance.now() - q); keepCss(k, packed_(r.n, r.r)); return r.r;
   }
   function later_(css, cb) { // for a file of the site: asks the service first, and converts in small pieces
     var k = key_(css), r, q; if (!k) { cb(rewrite(css)); return; } r = visit_(k); if (r !== null) { cb(r); return; }
     function work() {
       var items = parse(css), ctx = blank_(), main = '', i = 0, n = { g: [], q: [], had: {} }; (function go() {
-        var t = performance.now(); ready_(); note = n; try { while (i < items.length && performance.now() - t < 12) { main += rules(items.slice(i, i + 20), null, ctx); i += 20; } } finally { note = null; }
+        var t = performance.now(); ready_(); from_(css); note = n; try { while (i < items.length && performance.now() - t < 12) { main += rules(items.slice(i, i + 20), null, ctx); i += 20; } } finally { note = null; } S.conv = Math.round((S.conv || 0) + performance.now() - t);
         if (i < items.length) { setTimeout(go, 0); return; } main = joined(ctx, main); keepCss(k, packed_(n, main)); cb(main);
       })();
     }
@@ -443,32 +474,36 @@
   function doStyle(st) {
     if (st.__tv === st.textContent || st.__tv === 1) return;
     var t = st.textContent; if (!t || t.length > 3e6 || !NEED.test(t)) { st.__tv = t; return; }
-    try { var r = kept_(t); uses(r); st.textContent = r; if (!st.sheet && st.parentNode) { st.textContent = t; st.__tv = t; S.refused = (S.refused || 0) + 1; return; } st.__tv = st.textContent; S.sheets++; whole = true; plan(); } catch (e) { st.__tv = t; S.error = String(e); }
+    try { var r = kept_(t); uses(r); st.textContent = r; if (!st.sheet && st.parentNode) { st.textContent = t; st.__tv = t; S.refused = (S.refused || 0) + 1; return; } st.__tv = st.textContent; S.sheets++; whole = hard = true; plan(); } catch (e) { st.__tv = t; S.error = String(e); }
   }
+  // Files that are on their way together are put in together: each time the engine works out all styles again, and the layout is measured
+  var onWay = 0, ready = [], readyT = 0;
+  function putIn() { clearTimeout(readyT); readyT = 0; var l = ready; ready = []; l.forEach(function (f) { f(); }); }
   function doLink(l) {
-    if (l.__tv || !/(^|\s)stylesheet(\s|$)/i.test(l.rel) || !l.href) return;
-    l.__tv = 1; var href = l.href, x = new XMLHttpRequest(), retry = false;
+    if (l.__tv || !/(^|\s)stylesheet(\s|$)/i.test(l.rel) || /(^|\s)alternate(\s|$)/i.test(l.rel) || l.hasAttribute('disabled') || !l.href) return; // (those are not in use)
+    var over_ = false; function end(f) { if (over_) return; over_ = true; onWay--; if (f) ready.push(f); if (!onWay) putIn(); else if (ready.length && !readyT) readyT = setTimeout(putIn, 150); }
+    l.__tv = 1; onWay++; var href = l.href, x = new XMLHttpRequest(), again = href.indexOf(location.origin + '/') ? 0 : 4; // of the site itself: a broken connection is worth another try
     function done() {
-      var t = x.responseText; if (x.status && x.status !== 200 || !t) { S.blocked++; return; }
-      if (t.length > 3e6 || !NEED.test(t)) return;
-      later_(absolute(t, href), function (r) {
+      var t = x.responseText; if (x.status && x.status !== 200 || !t) { S.blocked++; end(); return; }
+      if (t.length > 3e6 || !NEED.test(t)) { end(); return; }
+      later_(absolute(t, href), function (r) { end(function () {
         if (l.href !== href) return; // the page has put another one in its place
         try {
           var st = doc.createElement('style'); uses(r); st.__tv = 1; st.textContent = r; st.media = l.media; st.__from = l; l.__to = st;
-          if (l.parentNode) { l.parentNode.insertBefore(st, l.nextSibling); if (!st.sheet || !st.sheet.cssRules.length) { l.parentNode.removeChild(st); l.__to = null; S.refused = (S.refused || 0) + 1; return; } if (l.sheet) l.sheet.disabled = true; l.disabled = true; l.addEventListener('load', function () { if (l.sheet) l.sheet.disabled = true; }); }
-          S.sheets++; whole = true; plan();
+          if (l.parentNode) { l.parentNode.insertBefore(st, l.nextSibling); if (!st.sheet || !st.sheet.cssRules.length) { l.parentNode.removeChild(st); l.__to = null; S.refused = (S.refused || 0) + 1; return; } var has = l.sheet; try { has = has && (!has.cssRules || has.cssRules.length); } catch (e) {} if (has) { l.sheet.disabled = true; l.disabled = true; } l.addEventListener('load', function () { if (l.sheet) l.sheet.disabled = true; }); } // (not before it is there: a file switched off on its way never says "load", and sites wait for that. One that broke has an empty sheet)
+          S.sheets++; whole = hard = true; plan();
         } catch (e) { S.error = String(e); }
-      });
+      }); });
     }
-    x.onload = done; x.onerror = function () { S.blocked++; };
-    try { x.open('GET', href); x.send(); } catch (e) { S.blocked++; }
+    function ask() { try { x.open('GET', href); x.send(); } catch (e) { S.blocked++; end(); } }
+    x.onload = done; x.onerror = x.onabort = function () { if (again-- > 0) setTimeout(ask, 0); else { S.blocked++; end(); } }; ask(); // (a connection that the server ends counts as "abort")
   }
   var styles_ = doc.getElementsByTagName('style'), links_ = doc.getElementsByTagName('link'); // the engine keeps these lists up to date by itself
   function look() { var i, e; for (i = 0; (e = styles_[i]); i++) if (e.__tv === undefined) doStyle(e); for (i = 0; (e = links_[i]); i++) if (!e.__tv) doLink(e); }
   var insert = CSSStyleSheet.prototype.insertRule;
   CSSStyleSheet.prototype.insertRule = function (r, i) {
     if (typeof r === 'string' && NEED.test(r) && !/^@(import|font-face|namespace)/.test(r)) {
-      try { var t = rewrite(r, true); uses(t); if (t) { whole = true; plan(); return insert.call(this, '@media all{' + t + '}', i || 0); } return insert.call(this, '@media not all{}', i || 0); } catch (e) {}
+      try { var t = rewrite(r, true); uses(t); if (t) { whole = hard = true; plan(); return insert.call(this, '@media all{' + t + '}', i || 0); } return insert.call(this, '@media not all{}', i || 0); } catch (e) {}
     }
     return insert.call(this, r, i || 0);
   };
@@ -517,9 +552,10 @@
     for (k in o) if (old[k] !== o[k]) { wrote++; el.style.setProperty(k, o[k], 'important'); }
     el.__tvs = o; if (wrote !== was && !byHand) within(el); // what holds it may get another size
   }
+  var NOBOX = /^(SCRIPT|STYLE|TEMPLATE|LINK|META|NOSCRIPT)$/;
   function kidsOf(el) {
     var out = [], c = el.firstElementChild, s; for (; c; c = c.nextElementSibling) {
-      if (/^(SCRIPT|STYLE|TEMPLATE|LINK|META|NOSCRIPT)$/.test(c.tagName)) continue;
+      if (NOBOX.test(c.tagName)) continue;
       s = getComputedStyle(c); if (s.display === 'none' || ((s.position === 'absolute' || s.position === 'fixed') && !(c.__tvs && c.__tvs.position))) continue;
       out.push({ el: c, s: s, order: +s.order || 0, i: out.length });
     }
@@ -535,6 +571,7 @@
   }
   function R(x) { return Math.round(x * 100) / 100; }
   function grid(el, cs, jobs) {
+    dear_(el);
     var get = function (n) { return var_(cs, n).trim(); };
     var w = el.clientWidth - num(cs.paddingLeft) - num(cs.paddingRight), kids = kidsOf(el); if (!kids.length) return; kids.forEach(function (k) { mark(k.el); });
     var cg = len(get('cg'), w), rg = len(get('rg'), w), ar = areas(get('a')), T = tracks(get('c'), w, cg, kids.length), rowT = tracks(get('r'), 0, rg, 0);
@@ -637,7 +674,7 @@
   function text_(n, way) { n = n[way]; while (n && (n.nodeType === 8 || n.nodeType === 3 && !/\S/.test(n.data))) n = n[way]; return !!n && n.nodeType === 3; }
   function gaps(el, cs, jobs) {
     var w = el.__tvw, cg = var_(cs, 'cg'), rg = var_(cs, 'rg'), pc = /%/.test(cg + rg); cg = len(cg, w); rg = len(rg, w); if (!pc) el.__tvfree = true; if (!cg && !rg && !el.__tvgap) return;
-    el.__tvgap = 1; var kids = kidsOf(el), col = /^column/.test(cs.flexDirection), rev = /reverse/.test(cs.flexDirection), wrap = cs.flexWrap !== 'nowrap', g = col ? rg : cg; S.gaps++; if (wrap && !col) el.__tvfree = false;
+    el.__tvgap = 1; dear_(el); var kids = kidsOf(el), col = /^column/.test(cs.flexDirection), rev = /reverse/.test(cs.flexDirection), wrap = cs.flexWrap !== 'nowrap', g = col ? rg : cg; S.gaps++; if (wrap && !col) el.__tvfree = false;
     var text = !rev && g && [].some.call(el.childNodes, function (n) { return n.nodeType === 3 && /\S/.test(n.data); }); // bare words take part as well, such as those behind an icon
     if (kids.length < 2 && !el.__tvk && !(text && kids.length)) return; el.__tvk = 1;
     var inside = w - num(cs.paddingLeft) - num(cs.paddingRight), sum = 0, row = 0, first = true;
@@ -673,13 +710,25 @@
   // ---- what has changed since the last pass. What is worked out for a grid holds until something changes in it or around it, or its
   // width does. "whole": everything is looked at again, because of a new style sheet, another size, or some time after the last change.
   var scopes = [], whole = true, epoch = 1, found = null;
-  function touched(e) {
-    if (whole) return; if (!e || e.nodeType !== 1 || e === doc.documentElement || e === doc.body) { whole = true; return; }
-    if (scopes.indexOf(e) < 0) scopes.push(e); if (scopes.length > 40) { whole = true; return; } within(e);
+  // "hard": a rule or the window has changed, so everything is measured again. Without it "whole" is only a look whether something has
+  // moved that nobody told us of: what still has its old size and its children in their old places stays as it is.
+  var hard = true, softly = false, fresh = [], freshT = 0;
+  function sig_(e) {
+    var h = 7, a = e.attributes, i, c, n = 0, s; function add(v) { h = Math.imul(h, 31) + v | 0; } add(e.clientWidth); add(e.clientHeight); add(e.scrollWidth); add(e.scrollHeight); add(e.childElementCount);
+    for (i = 0; i < a.length; i++) if (a[i].name !== 'style') { s = a[i].value; add(s.length); if (s.length < 80) for (n = 0; n < s.length; n++) add(s.charCodeAt(n)); }
+    for (c = e.firstElementChild, n = 0; c && n < 60; c = c.nextElementSibling, n++) { add(c.offsetLeft); add(c.offsetTop); add(c.offsetWidth); add(c.offsetHeight); if (c.__tvs && c.__tvs.height) { add(c.scrollHeight); s = c.lastElementChild; if (s) add(s.offsetTop + s.offsetHeight); } }
+    return h;
+  }
+  function dear_(e) { e.__tvdear = true; fresh.push(e); }
+  function signed() { freshT = 0; var l = fresh, t = performance.now(); fresh = []; while (l.length && performance.now() - t < 8) { var e = l.pop(); if (e.__tvok === epoch && !e.__tvsig) e.__tvsig = sig_(e); } if (l.length) { fresh = l.concat(fresh); freshT = setTimeout(signed, 4); } }
+  function sign() { if (fresh.length && !freshT && doc.readyState === 'complete') freshT = requestAnimationFrame(function () { freshT = setTimeout(signed, 0); }); } // when the engine has laid out the page anyway
+  function touched(e, only) { // only: elements came or went, nothing else in e has changed
+    if (whole && hard) return; if (!e || e.nodeType !== 1 || e === doc.documentElement || e === doc.body) { whole = true; if (!only) hard = true; return; }
+    if (scopes.indexOf(e) < 0) scopes.push(e); if (scopes.length > 40) { whole = hard = true; return; } within(e);
   }
   function within(e) { for (; e; e = e.parentElement) if (e.__tvok) e.__tvok = 0; }
-  function known_(e) { return e.__tvok === epoch && (e.__tvfree || e.clientWidth === e.__tvw); }
-  function keep_(e, free) { e.__tvok = epoch; e.__tvfree = free; if (!free) e.__tvw = e.clientWidth; }
+  function known_(e) { return e.__tvok === epoch && (e.__tvfree || e.clientWidth === e.__tvw) && (!softly || !!e.__tvdear && e.__tvsig === sig_(e)); }
+  function keep_(e, free) { e.__tvsig = null; e.__tvok = epoch; e.__tvfree = free; if (!free) e.__tvw = e.clientWidth; }
 
   // ---- which elements the collected selectors fit. The engine tries every selector at every element. That is quick for a few of them,
   // but some sites have hundreds: then an element is only looked at if it has a class, an id or a tag that the last part of one asks for.
@@ -703,7 +752,11 @@
     return x;
   }
   function find() {
-    if (whole || !found) { found = search(null); epoch++; } else if (scopes.length) {
+    softly = whole && !hard && !!found;
+    if (whole || !found) {
+      if (softly && scopes.length) found.g.forEach(function (e) { if (e.__tvok && scopes.some(function (o) { return o.contains(e); })) e.__tvok = 0; });
+      found = search(null); if (!softly) epoch++; hard = false;
+    } else if (scopes.length) {
       var s = scopes.filter(function (e) { return doc.documentElement.contains(e) && !scopes.some(function (o) { return o !== e && o.contains(e); }); }), more_ = s.map(search);
       ['g', 'q'].forEach(function (k) { found[k] = found[k].filter(function (e) { return doc.documentElement.contains(e) && !s.some(function (o) { return o.contains(e); }); }); more_.forEach(function (m) { m[k].forEach(function (e) { e.__tvok = 0; e.__tvsz = ''; }); found[k] = found[k].concat(m[k]); }); });
     }
@@ -738,7 +791,7 @@
     function marks() { find(); found.g.forEach(mark); found.q.forEach(mark); }
     if (base) steps.push(marks);
     steps.push(function () {
-      var was = rootPx; rootPx = num(getComputedStyle(doc.documentElement).fontSize) || 16; if (was !== rootPx) whole = true; inline();
+      var was = rootPx; rootPx = num(getComputedStyle(doc.documentElement).fontSize) || 16; if (was !== rootPx) whole = hard = true; inline();
       for (var i = 0, l; (l = links_[i]); i++) if (l.__to && l.__to.media !== l.media) l.__to.media = l.media;
       if (!base) return; if (whole || scopes.length) marks();
       var todo = []; levels(found.g.filter(function (e) { return !known_(e); }), '__tvl').forEach(function (l) { todo = todo.concat(level(l)); });
@@ -748,12 +801,17 @@
   }
   function walk() {
     timer = 0; var t0 = performance.now(), t; while (steps.length) { try { steps.shift()(); } catch (e) { S.error = String(e); steps = []; } t = performance.now() - t0; if (t > (settled ? 10 : 60) && steps.length) { spent += t; timer = setTimeout(walk, 4); due = 0; return; } }
-    last = spent + performance.now() - t0; over = performance.now(); S.passes++; S.ms = Math.round(S.ms + last); S.last = Math.round(last); S.wrote = wrote - began; fruitless = S.wrote ? 0 : fruitless + 1; if (still) { still = false; calm = S.wrote ? 2500 : Math.min(60000, calm * 2); } if (missed) { missed = false; plan(); } else if (!full) plan('late'); // once more for everything, when it is quiet
+    last = spent + performance.now() - t0; over = performance.now(); S.passes++; sign(); S.ms = Math.round(S.ms + last); S.last = Math.round(last); S.wrote = wrote - began; fruitless = S.wrote ? 0 : fruitless + 1; asks.forEach(function (p) { p.__tvn = S.wrote ? 0 : (p.__tvn || 0) + 1; }); asks = []; if (still) { still = false; calm = S.wrote ? 2500 : Math.min(60000, calm * 2); } if (missed) { missed = false; plan(); } else if (!full) plan('late'); // once more for everything, when it is quiet
   }
   function level(l) {
     var jobs = [], w = [], out = [], i; jobs.late = []; jobs.auto = [];
-    function read(e) { var cs = getComputedStyle(e); if (cs.display.indexOf('flex') < 0 && !(e.__tvs && e.__tvs.display)) { keep_(e, true); return; } keep_(e, false); if (var_(cs, 'g').trim() === '1') grid(e, cs, jobs); else gaps(e, cs, jobs); }
-    for (i = 0; i < l.length; i += 60) (function (some) { out.push(function () { some.forEach(read); }); })(l.slice(i, i + 60));
+    // The children of a grid get their mark all at once: one here and one there, and the engine works out the styles again for each grid
+    function read(some) {
+      var kinds = some.map(function (e) { var cs = getComputedStyle(e); if (cs.display.indexOf('flex') < 0 && !(e.__tvs && e.__tvs.display)) return null; return { e: e, cs: cs, grid: var_(cs, 'g').trim() === '1' }; });
+      kinds.forEach(function (k) { if (k && k.grid) for (var c = k.e.firstElementChild; c; c = c.nextElementSibling) if (!NOBOX.test(c.tagName)) mark(c); });
+      kinds.forEach(function (k, i) { if (!k) { keep_(some[i], true); return; } keep_(k.e, false); (k.grid ? grid : gaps)(k.e, k.cs, jobs); });
+    }
+    for (i = 0; i < l.length; i += 60) (function (some) { out.push(function () { read(some); }); })(l.slice(i, i + 60));
     out.push(function () {
       jobs.auto.forEach(function (a) { w = w.concat(a.kids); });
       w.forEach(function (k) { var s = k.el.style; k.was = s.cssText; s.setProperty('position', 'absolute', 'important'); s.setProperty('width', 'auto', 'important'); s.setProperty('flex', '0 0 auto', 'important'); });
@@ -767,9 +825,9 @@
   function plan(soon) { // soon: true = at once, 'late' = something changed that hardly matters: a look at it now and then, more and more seldom while there is nothing to do
     if (steps.length) { if (soon !== 'late') missed = true; return; } var now = performance.now(), t;
     if (soon === 'late') { if (timer || full_()) return; slow = true; due = now + calm; timer = setTimeout(function () { slow = false; whole = still = true; pass(); }, calm); return; }
-    if (slow) { slow = false; clearTimeout(timer); timer = 0; } calm = 2500;
+    if (slow) { slow = false; clearTimeout(timer); timer = 0; } if (fruitless < 4) calm = 2500;
     // at once after a quiet time, else as often as it costs no more than a ninth of the time, or a good deal less while it changes nothing
-    t = soon === true ? now + 30 : Math.max(now + 120, over + Math.min(4000, last * (fruitless > 3 ? 24 : 8))); if (timer && t >= due - 20) return; clearTimeout(timer); due = t; timer = setTimeout(pass, t - now);
+    t = soon === true ? now + 30 : Math.max(now + (doc.readyState === 'loading' ? 300 : 120), over + Math.min(4000, last * (fruitless > 3 ? 24 : 8))); if (timer && t >= due - 20) return; clearTimeout(timer); due = t; timer = setTimeout(pass, t - now);
   }
   function full_() { return doc.documentElement.classList.contains('tvb-theater'); } // a film fills the screen: nobody sees the page
   // The app's own bar, pointer and buttons change all the time and need nothing here
@@ -780,8 +838,10 @@
   // Can a new class on this element change a grid, a gap or a shape? Rules reach its brothers and what is in them.
   // Where looking for that takes longer than the pass itself, the pass is made without asking
   var checks = { t: 0, ms: 0 };
+  var asks = []; // parents of what changed its class before this pass
+  function vain(e) { var p = e.parentElement; return !!p && p.__tvn >= 3; }
   function matters(e) {
-    if (e === doc.documentElement || e === doc.body) return true; if (!base || full_()) return false; if (inOne(e)) return true;
+    if (e === doc.documentElement || e === doc.body) return true; if (!base || full_()) return false; if (vain(e)) return false; if (e.parentElement && asks.indexOf(e.parentElement) < 0 && asks.length < 20) asks.push(e.parentElement); if (inOne(e)) return true;
     var t = performance.now(), yes; if (t - checks.t > 1000) checks = { t: t, ms: 0 }; if (checks.ms > last) return true; yes = holds(e.parentElement || e); checks.ms += performance.now() - t; return yes;
   }
   // the same for something new in the page: it may also take room from what is around it
@@ -791,13 +851,13 @@
       a = ms[i].target; n = ms[i].addedNodes; if (n.length) { more = true; if (a.localName === 'style') doStyle(a); } if (hit && whole) continue; // while a page comes in: thousands of pieces, and all is looked at anyway
       if (own(a)) continue; under = full && a.nodeType === 1 && a.closest('[data-tvb-under]'); // hidden by the film
       if (ms[i].type === 'attributes') { touched(a.parentElement); if (under || hit || seen_.indexOf(a) >= 0) continue; seen_.push(a); if (seen_.length > 8 || matters(a)) hit = true; else late = true; continue; }
-      touched(a); if (hit || under) continue; for (j = 0; j < n.length; j++) if (!n[j].__tv && !(n[j].nodeType === 1 && ours(n[j]))) { if (counts(n[j], a)) { hit = true; break; } late = true; }
+      touched(a, true); if (hit || under) continue; for (j = 0; j < n.length; j++) if (!n[j].__tv && !(n[j].nodeType === 1 && ours(n[j]))) { if (counts(n[j], a)) { hit = true; break; } late = true; }
     } asked_ = null; if (more) look(); if (hit) plan(); else if (late) plan('late');
   }).observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
   look();
   doc.addEventListener('DOMContentLoaded', function () { plan(true); });
-  window.addEventListener('load', function () { plan(true); setTimeout(function () { whole = settled = true; plan(); }, 1500); });
+  window.addEventListener('load', function () { plan(true); sign(); setTimeout(function () { whole = settled = true; plan(); }, 1500); });
   doc.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') { within(e.target); if (S.placed) plan(); } }, true);
-  if (doc.fonts && doc.fonts.addEventListener) doc.fonts.addEventListener('loadingdone', function () { if (base) { whole = true; plan('late'); } });
-  window.addEventListener('resize', function () { whole = true; plan(); }); doc.addEventListener('webkitfullscreenchange', function () { plan(true); });
+  if (doc.fonts && doc.fonts.addEventListener) doc.fonts.addEventListener('loadingdone', function () { if (base) { whole = hard = true; plan('late'); } });
+  window.addEventListener('resize', function () { whole = hard = true; plan(); }); doc.addEventListener('webkitfullscreenchange', function () { plan(true); });
 })();

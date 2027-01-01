@@ -3,7 +3,7 @@
  * Listens on this TV only. Started by index.js, which also takes in updates; host is what that file gives. */
 var http = require('http'), net = require('net'), fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
 var PORT = 8099, APP = 'tvWebKgcmn.TVWeb', SDB = 26101;
-var host = require('./host.js'), transform = require('./transform.js'), CODE = '1', VERSION = host.read('service/version.txt').trim();
+var host = require('./host.js'), transform = require('./transform.js'), CODE = require('crypto').createHash('sha1').update(host.read('service/transform.js')).digest('hex').slice(0, 8), /* scripts that another converter has rewritten are not used */ VERSION = host.read('service/version.txt').trim();
 var state = { attached: false, busy: false, error: '' }, script = '', server = null, run = 0;
 
 // ---- rewriting of scripts, kept on the TV so that the next visit does not wait
@@ -17,18 +17,28 @@ function openStore() {
     var sum = 0; fs.readdirSync(store).filter(function (f) { return /^[0-9a-f]{40}$/.test(f); }).map(function (f) { var s = fs.statSync(path.join(store, f)); return { f: f, n: s.size, t: s.mtime.getTime() }; }).sort(function (a, b) { return b.t - a.t; }).forEach(function (x) { sum += x.n; if (sum > LIMIT) fs.unlinkSync(path.join(store, x.f)); });
   } catch (e) {}
 }
+// a large script leaves 100 MB behind, which this old Node only looks at when it needs more: given back when it is quiet
+var tidyT = null, collect = null;
+function tidy() { clearTimeout(tidyT); tidyT = setTimeout(function () { try { if (!collect) { require('v8').setFlagsFromString('--expose_gc'); collect = require('vm').runInNewContext('gc'); } collect(); collect(); } catch (e) {} }, 4000); }
 function convert(src, url, module_) {
   var h = crypto.createHash('sha1').update(CODE + (module_ ? 'm' : /\bimport\s*\(/.test(src) ? url : 's') + '\n' + src, 'utf8').digest('hex'), f = store && path.join(store, h), t, i, r;
   if (f) try { t = fs.readFileSync(f, 'utf8'); i = t.indexOf('\n'); return { deps: JSON.parse(t.slice(0, i)), code: t.slice(i + 1) }; } catch (e) {}
-  r = transform(src, { id: h.slice(0, 8), module: module_, url: url }); if (f && r.changed) try { fs.writeFileSync(f, JSON.stringify(r.deps || []) + '\n' + r.code); } catch (e) {} return r;
+  r = transform(src, { id: h.slice(0, 8), module: module_, url: url }); if (src.length > 1e5) tidy(); if (f && r.changed) try { fs.writeFileSync(f, JSON.stringify(r.deps || []) + '\n' + r.code); } catch (e) {} return r;
 }
 
-var leave = null, live = null, failed = [], jobs = { n: 0 }, given = {}; // scripts being rewritten; those a page has fetched itself
+// Made anew at each start. OWN: the start screen's requests carry it, so that no site can change settings or read the history by asking 127.0.0.1.
+// SIGN: marks what our script tells the debugger; it stands inside the script's own scope, where the code of a page cannot read it.
+var OWN = crypto.randomBytes(16).toString('hex'), SIGN = crypto.randomBytes(16).toString('hex');
+var leave = null, live = null, failed = [], jobs = { n: 0 }, given = {}, givenN = 0; // scripts being rewritten; those a page has fetched itself
 var google = {}, old = {}, NEWER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36'; // sites that want a newer browser
-function keepOld() { if (store) try { fs.writeFileSync(path.join(store, 'sites.json'), JSON.stringify(old)); } catch (e) {} }
+// Google gets the app's own name with the version of the TV's engine. The TV leaves both out of the name that it gives to apps.
+var GOOGLE = /^((www|consent)\.)?google\.[a-z.]{2,6}$/;
+function ownName(ua) { var me = 'TVWeb/' + VERSION; return / Chrome\/\d/.test(ua) ? ua.replace(/ Chrome\//, ' ' + me + '$&') : / Version\/[\d.]+/.test(ua) ? ua.replace(/ Version\/[\d.]+/, ' ' + me + (/Tizen 4\.0/.test(ua) ? ' Chrome/56.0.2924.0' : '')) : ua + ' ' + me; }
+function keepOld() { keepFile('sites.json', old); }
 function digest(s) { return crypto.createHash('sha1').update(s, 'utf8').digest('hex'); }
 // the debugger of Chromium 56 drops a message with one of these characters in it, without an answer; in code they stand in strings and patterns
 function wire(c) { return c.replace(/[\ufdd0-\ufdef\ufffe\uffff]|[\ud83f\ud87f\ud8bf\ud8ff\ud93f\ud97f\ud9bf\ud9ff\uda3f\uda7f\udabf\udaff\udb3f\udb7f\udbbf\udbff][\udffe\udfff]/g, function (x) { return x.split('').map(function (y) { return '\\u' + y.charCodeAt(0).toString(16); }).join(''); }); }
+function text_(o) { return wire(JSON.stringify(o)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'); } // as a part of a script
 function work(j) { if (j.done) return; j.done = true; try { var r = convert(j.src, j.url, false); if (r.changed !== false) j.code = r.code; } catch (e) {} }
 
 function buf(s) { return new Buffer(s); }
@@ -36,9 +46,10 @@ function fail(n, t) { if (n !== run) return; state.busy = false; state.attached 
 
 // ---- developer mode of the TV
 function developer(cb) {
-  http.get({ host: '127.0.0.1', port: 8001, path: '/api/v2/', timeout: 4000 }, function (r) {
-    var d = ''; r.on('data', function (c) { d += c; }); r.on('end', function () { var ok = true; try { var v = JSON.parse(d).device; ok = v.developerMode === '1' && /^(127\.0\.0\.1|1\.0\.0\.127)$/.test(v.developerIP); } catch (e) {} cb(ok); });
-  }).on('error', function () { cb(true); });
+  var said = false, q; function end(ok) { if (!said) { said = true; cb(ok); } }
+  q = http.get({ host: '127.0.0.1', port: 8001, path: '/api/v2/', agent: false }, function (r) {
+    var d = ''; r.on('data', function (c) { d += c; }); r.on('end', function () { var ok = true; try { var v = JSON.parse(d).device; ok = v.developerMode === '1' && /^(127\.0\.0\.1|1\.0\.0\.127)$/.test(v.developerIP); } catch (e) {} end(ok); });
+  }); q.on('error', function () { end(true); }); q.setTimeout(4000, function () { q.abort(); end(true); }); // Node 4 knows no "timeout" among the options
 }
 
 // ---- the TV's own debug bridge: starts the app, answers with a port
@@ -51,7 +62,7 @@ function bridge(cmd, h) {
     p.write(c, 0, 4, 'ascii'); p.writeUInt32LE(a, 4); p.writeUInt32LE(b, 8); p.writeUInt32LE(d.length, 12); p.writeUInt32LE(sum >>> 0, 16); p.writeUInt32LE((p.readUInt32LE(0) ^ 0xffffffff) >>> 0, 20); s.write(Buffer.concat([p, d]));
   }
   s.on('connect', function () { send('CNXN', 0x01000000, 4096, buf('host::\0')); });
-  s.on('error', function (e) { end('No connection to the TV\'s developer service (' + e.code + ').'); });
+  s.on('error', function (e) { end(T('No connection to the TV\'s developer service.') + ' (' + e.code + ')'); });
   s.on('close', function () { end(T('The TV closed its developer service.')); });
   s.on('data', function (d) {
     inb = Buffer.concat([inb, d]);
@@ -89,8 +100,9 @@ function fetch(host, p, cb, tell) { var done = false, r = http.get({ host: host,
 function newerThan(a, b) { a = String(a).split('.'); b = String(b).split('.'); for (var i = 0; i < 3; i++) if ((+a[i] || 0) !== (+b[i] || 0)) return (+a[i] || 0) > (+b[i] || 0); return false; }
 function near(cb) { // the computer in the home network
   var pc = computer(); if (!pc) { cb(null); return; } var bad = host.note(); bad = bad.bad ? bad.bad + ': ' + bad.why : '';
+  var fl = readFile('film.json', {}); fl = fl.v ? '&film=' + encodeURIComponent(fl.v + '-' + ['m', 'w', 's', 'j', 'a', 'z', 'f', 'p'].map(function (k) { return k + Math.round((fl[k] || 0) * 10) / 10; }).join('-')) : ''; // minutes, stops and their seconds, jumps and theirs, sizes, pictures that stood still, a busy page
   if (!speed) { var sp = readFile('speed.json', {}); speed = sp.s ? sp.v + '-' + sp.s : ''; }
-  fetch(pc, '/tvweb.json' + (started ? '?start=' + started + (speed ? '&speed=' + encodeURIComponent(speed) : '') + (google.asked ? '&google=' + google.refused + 'of' + google.asked + '-next' + (google.moreRefused || 0) + 'of' + (google.more || 0) + '-' + (google.way || []).join('') : '') + (back ? '&update=' + encodeURIComponent(back) : '') + (bad ? '&bad=' + encodeURIComponent(bad) : '') + '&ads=' + encodeURIComponent(adsSay) + '&tiles=' + encodeURIComponent(String((store && tiles.last(store).how) || '-').slice(0, 80)) : ''), function (b) { var v = null; try { v = JSON.parse(b.toString()).version; } catch (e) {} cb(v && newerThan(v, VERSION) ? { host: pc, version: v } : null); });
+  fetch(pc, '/tvweb.json' + (started ? '?start=' + started + (speed ? '&speed=' + encodeURIComponent(speed) : '') + fl + (google.asked ? '&google=' + google.refused + 'of' + google.asked + '-next' + (google.moreRefused || 0) + 'of' + (google.more || 0) + '-' + (google.way || []).join('') : '') + (back ? '&update=' + encodeURIComponent(back) : '') + (bad ? '&bad=' + encodeURIComponent(bad) : '') + '&ads=' + encodeURIComponent(adsSay) + '&tiles=' + encodeURIComponent(store ? tiles.tell(store) : '-') : ''), function (b) { var v = null; try { v = JSON.parse(b.toString()).version; } catch (e) {} cb(v && newerThan(v, VERSION) ? { host: pc, version: v } : null); });
 }
 function far(cb) { github.latest(function (e, v) { var k = readFile('github.json', {}); keepFile('github.json', e ? { t: Date.now() - DAY + 72e5, v: k.v } : { t: Date.now(), v: v }); if (cb) cb(e, v); }); }
 // now: asked for in the settings. By itself GitHub is asked once a day at most, half a minute after the start; what it says is offered from then on.
@@ -165,34 +177,48 @@ function install(done) { // done(error, the new version can start in this place)
 function next() { host.restart({ from: VERSION, t: Date.now(), door: door, tabs: tabs, cur: cur }); }
 
 // ---- recently opened pages, on the TV only
-var recent = [], past = [], settings = {}, DEFAULT = { size: 150, cursor: 'normal', remote: 'frame', ads: true, fixes: true, results: true, hide: false, dark: false, tiles: true, lang: 'en', sizes: {} }, words = require('./words.js'), tiles = require('./tiles.js');
+var recent = [], past = [], settings = {}, DEFAULT = { size: 150, cursor: 'normal', remote: 'frame', ads: true, fixes: true, results: true, hide: false, dark: false, tiles: true, subs: 'normal', lang: 'en', sizes: {} }, words = require('./words.js'), tiles = require('./tiles.js');
 function T(t) { return words.say(t, setting('lang')); }
 var HOME = 'http://127.0.0.1:' + PORT + '/home.html', marks = [], tabs = [{ u: HOME, t: 'Featured' }], cur = 0; // the TV has one page: a tab is the address it goes back to
-function keepFile(n, v) { if (store) try { fs.writeFileSync(path.join(store, n), JSON.stringify(v)); } catch (e) {} }
+// (written next to it first: a TV that loses its power meanwhile, or a full one, keeps the file it had)
+function keepFile(n, v) { if (store) try { n = path.join(store, n); fs.writeFileSync(n + '.new', JSON.stringify(v)); fs.renameSync(n + '.new', n); } catch (e) {} }
 function readFile(n, v) { if (store) try { return JSON.parse(fs.readFileSync(path.join(store, n), 'utf8')) || v; } catch (e) {} return v; }
 function setting(k) { return settings[k] === undefined ? DEFAULT[k] : settings[k]; }
 function allSettings() { var o = {}; Object.keys(DEFAULT).forEach(function (k) { o[k] = setting(k); }); return o; }
 function change(k, v) {
-  if (k === 'size') { v = Math.round(+v); if (!(v >= 50 && v <= 300)) return; settings.sizes = {}; } else if (k === 'cursor') { if (!/^(slow|normal|fast)$/.test(v)) return; } else if (k === 'remote') { if (!/^(pointer|frame)$/.test(v)) return; } else if (k === 'lang') { if (v !== 'en' && !words.all[v]) return; } else if (/^(ads|fixes|results|hide|tiles|dark)$/.test(k)) v = v === 'true'; else return;
-  settings[k] = v; keepFile('settings.json', settings); if (k === 'tiles' || k === 'lang') home_(); if (live) live.settings();
+  if (k === 'size') { v = Math.round(+v); if (!(v >= 50 && v <= 300)) return; settings.sizes = {}; } else if (k === 'cursor') { if (!/^(slow|normal|fast)$/.test(v)) return; } else if (k === 'remote') { if (!/^(pointer|frame)$/.test(v)) return; } else if (k === 'subs') { if (!/^(small|normal|large)$/.test(v)) return; } else if (k === 'lang') { if (v !== 'en' && !words.all[v]) return; } else if (/^(ads|fixes|results|hide|tiles|dark)$/.test(k)) v = v === 'true'; else return;
+  settings[k] = v; keepFile('settings.json', settings); if (k === 'tiles' && store) { if (!v) tiles.prune(store, [], true); recent.forEach(function (x) { delete x.tried; }); clearTimeout(fillT); fillT = setTimeout(fill, 800); } if (k === 'tiles' || k === 'lang') home_(); if (live) live.settings();
 }
-function keepRecent() { if (store) try { fs.writeFileSync(path.join(store, 'recent.json'), JSON.stringify(recent)); } catch (e) {} }
-function seen(o) {
-  if (!o || !/^https?:/.test(o.u) || !o.t) return; var h = require('url').parse(o.u).hostname, n = 0, d = Date.now(); past = [{ u: String(o.u), t: String(o.t), d: d }].concat(past[0] && past[0].u === o.u ? past.slice(1) : past).slice(0, 400); keepFile('history.json', past);
-  if (/(^|\.)google\.[a-z.]+$/.test(h || '')) return; var p = o.pics; o = { u: String(o.u), t: String(o.t), pic: String(o.pic || ''), icon: String(o.icon || '') };
-  var was = recent.filter(function (x) { return x.u === o.u && x.tile && x.pic === o.pic; })[0], pics = Array.isArray(p) ? p.slice(0, 5).map(String) : []; if (was) o.tile = was.tile;
-  recent = [o].concat(recent.filter(function (x) { return x.u !== o.u && x.t !== o.t; })).filter(function (x) { return require('url').parse(x.u).hostname !== h || ++n <= 6; }).slice(0, 24); keepRecent();
-  if (o.tile) home_(); else tiles.pick(pics, function (t) { o.tile = t || false; keepRecent(); if (t) home_(); });
+function keepRecent(now) { keepFile('recent.json', recent); if (store) tiles.prune(store, recent, now); }
+var turned = false; // Google has refused the search that is open
+function seen(o, ctx) {
+  if (!o || !/^https?:/.test(o.u) || !o.t) return; var a = require('url').parse(String(o.u), true), h = a.hostname, n = 0, d = Date.now();
+  // of Google only the searches, with nothing in the address but the words and the kind (pictures, videos)
+  var g = /(^|\.)google\.[a-z.]+$/.test(h || ''), q = g && a.pathname === '/search' && !turned && String(a.query.q || '').trim().slice(0, 120), p = o.pics; if (g && !q) return;
+  if (!g) { past = [{ u: String(o.u), t: String(o.t), d: d }].concat(past[0] && past[0].u === o.u ? past.slice(1) : past).slice(0, 400); keepFile('history.json', past); }
+  o = { u: g ? a.protocol + '//' + a.host + '/search?q=' + encodeURIComponent(q) + ['tbm', 'udm'].map(function (k) { return a.query[k] ? '&' + k + '=' + encodeURIComponent(a.query[k]) : ''; }).join('') : String(o.u), t: g ? q : String(o.t), pic: String(o.pic || ''), icon: String(o.icon || '') }; if (g) o.q = q;
+  var was = recent.filter(function (x) { return x.u === o.u && x.t === o.t && x.pic === o.pic; })[0]; if (was) { if (was.tile) o.tile = was.tile; if (store && tiles.has(store, was.card)) o.card = was.card; }
+  recent = [o].concat(recent.filter(function (x) { return x.u !== o.u && x.t !== o.t; })).filter(function (x) { return require('url').parse(x.u).hostname !== h || ++n <= (g ? 3 : 6); }).slice(0, 24); keepRecent();
+  if (setting('tiles')) paint(o, Array.isArray(p) ? p.slice(0, 5).map(String) : [], ctx, home_);
 }
-// pages that were opened before there were tiles
+// A page's card is drawn in the page itself or on the start screen (ctx) and nowhere else: a site must not see what else was opened
+function paint(o, pics, ctx, cb) {
+  if (o.card && (o.tile || o.q)) { cb(); return; }
+  tiles.pick(o.q ? [] : pics, function (r) {
+    o.tile = r && r.h >= 150 ? { u: r.u, s: r.s } : o.tile || false; if (!live || !live.draw || !ctx) { keepRecent(); cb(); return; }
+    live.draw(tiles.script({ b: r ? r.b.toString('base64') : '', t: o.t, h: String(require('url').parse(o.u).hostname).replace(/^www\./, ''), q: o.q || '' }), ctx, function (d) { if (store && d && recent.indexOf(o) >= 0) o.card = tiles.save(store, d) || undefined; keepRecent(); cb(); });
+  });
+}
+// pages without a card: opened before there were any, or left before theirs was drawn. On the start screen, one after the other
+var homeCtx = 0, fillT = null;
 function fill() {
-  var o = setting('tiles') && recent.slice(0, 10).filter(function (x) { return x.tile === undefined; })[0]; if (!o) { home_(true); return; }
-  tiles.pick([o.pic, o.icon].filter(Boolean), function (t) { o.tile = t || false; keepRecent(); fill(); });
+  var o = homeCtx && store && setting('tiles') && recent.slice(0, 10).filter(function (x) { return !x.tried && !tiles.has(store, x.card); })[0]; if (!o) { home_(true); return; }
+  Object.defineProperty(o, 'tried', { value: true, configurable: true }); paint(o, [o.tile && o.tile.u, o.pic, o.icon].filter(Boolean), homeCtx, fill); // (not written down: tried again at the next start)
 }
 // the tiles on the TV's home screen, see tiles.js. The TV takes new ones every ten minutes at most
-var tilesT = null, stopped = false, door = null, failed_ = false, early_ = false; // early_: the open page is still one of the version before, and the debugger repeats what it said; failed_: a new version did not start and this one is back
+var tilesT = null, stopped = false, door = null, failed_ = false; // failed_: a new version did not start and this one is back
 function home_(first) {
-  if (!store) return; if (!first || setting('tiles') && recent.some(function (x) { return x.tile; })) tiles.write(store, setting('tiles') ? recent : [], T('Opened last'));
+  if (!store) return; if (!first || setting('tiles') && recent.some(function (x) { return x.tile || x.card; })) tiles.write(store, setting('tiles') ? recent : [], T('Opened last'));
   if (tilesT) return; tilesT = setTimeout(function () { tilesT = null; try { tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'), 'tvWebKgcmn.Preview', function () {}, function () {}); } catch (e) {} }, Math.max(3000, (tiles.last(store).at || 0) + 620000 - Date.now()));
 }
 
@@ -201,10 +227,12 @@ function home_(first) {
 var trail = [], asked = {}; // errors of the open page, addresses of its requests
 function bare(u) { return String(u || '').replace(/[?#].*$/, '').slice(0, 200); }
 function noted(t) { t = String(t).slice(0, 400); if (trail[trail.length - 1] !== t) trail.push(t); if (trail.length > 120) trail.shift(); }
+var answered = false; // the page that is on its way
 function traffic(k, t) { // only what failed
-  var m; if (k.indexOf('requestWillBeSent"') > 0) { m = /"requestId":"([^"]+)"/.exec(t); var u = /"request":\{"url":"([^"]+)"/.exec(t); if (m && u) { asked[m[1]] = bare(u[1]); if (++asked.n > 600) asked = { n: 0 }; } }
+  var m; if (k.indexOf('responseReceived"') > 0 && t.indexOf('"type":"Document"') > 0) answered = true; if (k.indexOf('requestWillBeSent"') > 0) { m = /"requestId":"([^"]+)"/.exec(t); var u = /"request":\{"url":"([^"]+)"/.exec(t); if (m && u) { asked[m[1]] = bare(u[1]); if (++asked.n > 600) asked = { n: 0 }; } }
   else if (k.indexOf('loadingFailed"') > 0) { m = /"requestId":"([^"]+)"/.exec(t); var e = /"errorText":"([^"]*)"/.exec(t), y = /"type":"([^"]*)"/.exec(t); if (m && e && !/"canceled":true/.test(t)) noted('failed ' + (y ? y[1] + ' ' : '') + e[1] + ' ' + (asked[m[1]] || '')); }
-  else if (k.indexOf('responseReceived"') > 0 && (m = /"status":([45]\d\d)/.exec(t))) { e = /"response":\{"url":"([^"]+)"/.exec(t); noted('answer ' + m[1] + ' ' + bare(e && e[1])); }
+  else if (k.indexOf('responseReceived"') > 0 && t.indexOf('Fallback Required"') < 0 && (m = /"status":([45]\d\d)/.exec(t))) { // (Fallback Required: the engine's own note that a site's service worker leaves the request to it)
+    e = /"response":\{"url":"([^"]+)"/.exec(t); noted('answer ' + m[1] + ' ' + bare(e && e[1])); }
 }
 asked.n = 0;
 var LOOK = '(' + function () {
@@ -229,13 +257,13 @@ var LOOK = '(' + function () {
   o.pictures = { all: im.length, shown: im.filter(function (i) { return i.naturalWidth > 2; }).length, bad: bad.length, badOnes: bad.slice(0, 5).map(function (i) { return cut(i.currentSrc || i.src); }), waiting: wait.length, waitingOnes: wait.slice(0, 5).map(function (i) { return cut(i.currentSrc || i.src); }), later: later.length, laterOnes: later.slice(0, 5).map(function (i) { return cut(i.getAttribute('data-src')) + ' ' + box(i); }), from: from };
   o.styles = [].map.call(document.querySelectorAll('link[rel~="stylesheet"]'), function (l) { return cut(l.href) + (l.sheet ? '' : ' NOT LOADED'); }).slice(0, 12);
   o.full = document.documentElement.classList.contains('tvb-theater'); o.top = document.elementsFromPoint(innerWidth / 2, 20).slice(0, 6).map(plain);
-  o.film = window.__tvfilm; o.scale = window.devicePixelRatio + ' ' + screen.width + 'x' + screen.height;
+  o.film = window.__tvfilm; o.breaks = window.__tvbreaks; o.scale = window.devicePixelRatio + ' ' + screen.width + 'x' + screen.height;
   try { var p = window.jwplayer && window.jwplayer(); if (p && p.getState) o.jw = { state: p.getState(), version: p.version, item: JSON.stringify(p.getPlaylistItem ? p.getPlaylistItem() : '').replace(/\?[^"]*/g, '').slice(0, 900), levels: (p.getQualityLevels() || []).length }; } catch (e) { o.jw = String(e); }
-  if (window.top === window) { var t = document.createElement('video'); o.name = navigator.userAgent; o.can = ['application/vnd.apple.mpegurl', 'video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="hvc1.1.6.L120.90"', 'audio/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="ac-3"', 'video/webm; codecs="vp9"'].map(function (x) { return x + ': ' + (t.canPlayType(x) || '-') + ' ' + (window.MediaSource ? MediaSource.isTypeSupported(x) : '-'); }); }
+  if (window.top === window) { var t = document.createElement('video'); o.name = navigator.userAgent; try { t.gl = document.createElement('canvas'); o.gl = t.gl.getContext('webgl2') ? 2 : document.createElement('canvas').getContext('webgl') ? 1 : 0; } catch (e) {} o.can = ['application/vnd.apple.mpegurl', 'video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="hvc1.1.6.L120.90"', 'audio/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="ac-3"', 'video/webm; codecs="vp9"'].map(function (x) { return x + ': ' + (t.canPlayType(x) || '-') + ' ' + (window.MediaSource ? MediaSource.isTypeSupported(x) : '-'); }); }
   return JSON.stringify(o);
 } + ')()';
-function mail(o, cb) {
-  var pc = '', done = false; function end(ok) { if (!done) { done = true; cb(ok); } } pc = computer(); if (!pc) { end(false); return; }
+function mail(o, cb, last) { // a computer that sleeps for a moment gets a second chance
+  var pc = '', done = false; function end(ok) { if (done) return; done = true; if (ok || last || !pc) cb(ok); else setTimeout(function () { mail(o, cb, true); }, 3000); } pc = computer(); if (!pc) { end(false); return; }
   var b = buf(JSON.stringify(o)), r = http.request({ host: pc, port: OFFER, path: '/report', method: 'POST', agent: false, headers: { 'Content-Type': 'application/json', 'Content-Length': b.length } }, function (q) { q.resume(); end(q.statusCode === 200); });
   r.on('error', function () { end(false); }); r.setTimeout(4000, function () { r.abort(); end(false); }); r.end(b);
 }
@@ -270,27 +298,37 @@ function attach(n, hosts, port, tries, most, lost) {
   var r = http.get({ host: ip, port: port, path: '/json', agent: false }, function (res) {
     var d = ''; res.on('data', function (c) { d += c; }); res.on('end', function () {
       var l = null; try { l = JSON.parse(d); } catch (e) {} l = l && l.filter(function (p) { return p.webSocketDebuggerUrl && (p.type === 'page' || !p.type); })[0]; if (!l) { again(); return; }
-      var id = 0, calls = {}, lateT = null, early = false, ws = socket(ip, port, l.webSocketDebuggerUrl.replace(/^ws:\/\/[^\/]+/, ''), { open: ready, close: closed, message: message });
+      var id = 0, calls = {}, lateT = null, ws = socket(ip, port, l.webSocketDebuggerUrl.replace(/^ws:\/\/[^\/]+/, ''), { open: ready, close: closed, message: message });
       function send(m, p, f) { calls[++id] = f || null; ws.send({ id: id, method: m, params: p || {} }); }
       function ready() {
-        send('Page.enable'); send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 }); send('Runtime.enable'); send('Debugger.enable'); send('Debugger.setBreakpointsActive', { active: false }); // "debugger;" in a page does nothing
-        send('Debugger.setBlackboxPatterns', { patterns: ['.'] }); send('Page.addScriptToEvaluateOnLoad', { scriptSource: HALT }); addScript();
-        send('Debugger.setPauseOnExceptions', { state: 'uncaught' }, function () { if (n === run) { door = { hosts: [ip], port: port }; state.attached = true; state.busy = false; state.error = ''; if (failed_) { failed_ = false; send('Page.navigate', { url: HOME + '?' + Date.now() + '#failed' }); } started = way.way + '-' + (Date.now() - since) + 'ms-pages' + pages; } });
+        send('Page.enable'); traffic_(true); send('Runtime.evaluate', { expression: 'navigator.userAgent' }, function (e, r) { if (!e && r.result && r.result.type === 'string') own = ownName(r.result.value); }); send('Runtime.enable'); send('Page.addScriptToEvaluateOnLoad', { scriptSource: BEGAN }); addScript();
+        send('Runtime.evaluate', { expression: '0' }, function () { if (n === run) { door = { hosts: [ip], port: port }; state.attached = true; state.busy = false; state.error = ''; if (failed_) { failed_ = false; send('Page.navigate', { url: HOME + '?' + Date.now() + '#failed' }); } started = way.way + '-' + (Date.now() - since) + 'ms-pages' + pages; } });
       }
+      // The engine reports every piece of data that arrives, hundreds a second while a film loads. Only the list of failed requests in a
+      // problem report needs that, and the other name for old sites: so it is on while a page comes in and when a film gets stuck.
+      var hears = false, hearsT = null;
+      function traffic_(on, ms) { clearTimeout(hearsT); if (on && !hears) send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 }); if (on) { hears = true; if (ms) hearsT = setTimeout(function () { traffic_(false); }, ms); } else if (named) hearsT = setTimeout(function () { traffic_(false); }, 20000); else { hears = false; send('Network.disable'); } }
       var added = null; // the script with the settings in front of it, for every page that opens from now on
-      function whole() { return 'window.__tvset=' + JSON.stringify({ cursor: setting('cursor'), remote: setting('remote'), ads: setting('ads'), fixes: setting('fixes'), results: setting('results'), hide: setting('hide'), dark: setting('dark'), size: setting('size'), sizes: settings.sizes || {} }) + ';' + words.put(script, setting('lang')) + '\n//# sourceURL=tvweb.js'; }
+      function whole() { return 'window.__tvset=' + JSON.stringify({ cursor: setting('cursor'), remote: setting('remote'), ads: setting('ads'), fixes: setting('fixes'), results: setting('results'), hide: setting('hide'), dark: setting('dark'), subs: setting('subs'), size: setting('size'), sizes: settings.sizes || {} }) + ';' + words.put(script, setting('lang')) + '\n//# sourceURL=tvweb.js'; }
       // The debugger may stop in this script only. Chromium 56 crashes when it stops at some errors of a page itself, such as a
       // refused fetch, so every script with an address counts as a "black box"; this one has none.
-      var HALT = "if(location.protocol!=='file:'&&!/^(www\\.)?google\\./.test(location.hostname)&&!window.__tvhalt)(function(){window.__tvbegan=performance.now();var s=document.createDocumentFragment(),t='';s.addEventListener('a',function(){throw t});Object.defineProperty(window,'__tvhalt',{value:function(x){t=x;s.dispatchEvent(new Event('a'))}})})();";
+      var BEGAN = 'window.__tvbegan=performance.now()', HALT = "if(location.protocol!=='file:'&&!/^(www\\.)?google\\./.test(location.hostname)&&!window.__tvhalt)(function(){var s=document.createDocumentFragment(),t='';s.addEventListener('a',function(){throw t});Object.defineProperty(window,'__tvhalt',{value:function(x){t=x;s.dispatchEvent(new Event('a'))}})})();";
       function addScript() { if (added) send('Page.removeScriptToEvaluateOnLoad', { identifier: added }); send('Page.addScriptToEvaluateOnLoad', { scriptSource: whole() }, function (e, r) { added = e ? null : r.identifier; }); }
       var at = ''; // the site that is open
-      live = { end: function () { ws.end(); }, settings: function () { addScript(); }, clear: function (what) { if (what === 'cookies') { send('Network.clearBrowserCookies'); send('Network.clearBrowserCache'); } } };
-      var moving = false;
-      function show() { moving = true; rename(tabs[cur].u); send('Page.navigate', { url: tabs[cur].u }); }
+      live = { end: function () { ws.end(); }, settings: function () { addScript(); }, clear: function (what) { if (what === 'cookies') { send('Network.clearBrowserCookies'); send('Network.clearBrowserCache'); } },
+        draw: function (code, ctx, cb_) { var t = setTimeout(function () { cb(''); }, 8000); function cb(d) { if (t) { clearTimeout(t); t = null; cb_(d); } } send('Runtime.evaluate', { expression: code, contextId: ctx, returnByValue: true, awaitPromise: true }, function (e, r) { cb(!e && r && r.result && typeof r.result.value === 'string' ? r.result.value : ''); }); } };
+      // While another tab opens, what the page before still says is not its address. An answer without a page never ends that: the clock does.
+      var moving = false, movingT = null;
+      // Some servers end the connection at its second request (a header table of 0 in HTTP/2, which Chromium 56 does not heed). The engine then
+      // gives up without a word and the old page stays. A page of which not even an answer came is asked for again.
+      var came = true, aim = '', tries = 0;
+      function lost() { came = true; if (answered) { aim = ''; return; } if (aim && tries++ < 4) send('Page.navigate', { url: aim }); else { aim = ''; send('Runtime.evaluate', { expression: 'window.__tvagain&&__tvagain()' }); } }
+      function show() { aim = tabs[cur].u; tries = 0; moving = true; clearTimeout(movingT); movingT = setTimeout(function () { moving = false; }, 10000); rename(tabs[cur].u); send('Page.navigate', { url: tabs[cur].u }); }
       // the name has to fit before the first request: changed afterwards, the page is asked for twice, under two names
-      function rename(u) { var h = /^https?:\/\/([^\/:?#]+)/i.exec(u); if (h) name(!!old[h[1].toLowerCase()]); }
+      function rename(u) { traffic_(true, 20000); if (freshT) arm(6000); var h = hostOf(u); if (h) { name(called(h)); stopper(wants(u)); } }
       var went = '', wentAt = 0;
-      function visit(u) { if (!/^https?:\/\//i.test(u) || u === went && Date.now() - wentAt < 1500) return; went = u; wentAt = Date.now(); rename(u); send('Page.navigate', { url: u }); }
+      var maybe = false; // an address typed without http or https: https is asked first, http when that does not answer
+      function visit(u, guess) { if (!/^https?:\/\//i.test(u) || u === went && Date.now() - wentAt < 1500) return; went = aim = u; tries = 0; wentAt = Date.now(); maybe = !!guess && /^https:/.test(u); rename(u); send('Page.navigate', { url: u }); }
       // how often Google turns a search down; no words of a search are kept
       function searched(more, why) { if (google.v !== VERSION) google = { v: VERSION, asked: 0, refused: 0, more: 0, moreRefused: 0, way: [], last: [] }; if (more) google[why ? 'moreRefused' : 'more']++; if (why) { google.refused++; google.last = google.last.concat({ at: new Date().toISOString(), why: why, next: !!more, asked: google.asked }).slice(-10); } else google.asked++;
         // how the last searches went: T typed, N next page, L a link or box of Google's own; the number of its cookies; "-" when refused
@@ -303,27 +341,82 @@ function attach(n, hosts, port, tries, most, lost) {
       }
       function starred(u) { return marks.some(function (m) { return m.u === u; }); }
       function star(m) { m = { u: String(m.u), t: String(m.t).slice(0, 200), icon: String(m.icon || '') }; if (starred(m.u)) marks = marks.filter(function (x) { return x.u !== m.u; }); else if (/^https?:/.test(m.u)) marks.unshift(m); keepFile('bookmarks.json', marks); }
-      function bar(ctx) { send('Runtime.evaluate', { expression: 'window.__tvui&&__tvui(' + wire(JSON.stringify({ tabs: tabs.map(function (t) { return { t: t.t === 'Featured' && t.u === HOME ? T(t.t) : t.t, icon: t.icon, u: t.u, secret: t.secret }; }), cur: cur, star: starred(tabs[cur].u) })) + ')', contextId: ctx }); }
-      function closed() { if (n === run && state.attached) { state.attached = false; state.busy = false; } else if (n === run && state.busy) again(); }
+      function bar(ctx) { send('Runtime.evaluate', { expression: 'window.__tvui&&__tvui(' + text_({ tabs: tabs.map(function (t) { return { t: t.t === 'Featured' && t.u === HOME ? T(t.t) : t.t, icon: t.icon, u: t.u, secret: t.secret }; }), cur: cur, star: starred(tabs[cur].u) }) + ')', contextId: ctx }); }
+      function closed() { if (n === run && state.attached) { state.attached = false; state.busy = false; attach(n, [ip], port, 0, 20, function () {}); } else if (n === run && state.busy) again(); } // broken off: once more, unless the app has been closed
       // a few sites turn old browsers away by name although their page would work here
-      var named = false;
-      function name(on) { if (named === on) return; named = on; send('Network.setUserAgentOverride', { userAgent: on ? NEWER : '' }); }
+      var named = '', own = ''; // the name in use, '' = the TV's; the app's own, for Google
+      function name(n) { if (named === n) return; traffic_(true, 20000); named = n; send('Network.setUserAgentOverride', { userAgent: n }); }
+      function called(h) { return GOOGLE.test(h) ? own : old[h] ? NEWER : ''; }
+      // Back and Forward: a page that is not kept any more is asked for again, so the name has to fit it before that
+      function step(by, ctx) {
+        send('Page.getNavigationHistory', {}, function (e, r) { var x = !e && r && r.entries && r.entries[r.currentIndex + by]; x = x ? x.url : e && by < 0 ? prior : ''; if (x) rename(x); send('Runtime.evaluate', { expression: 'window.__tvgo&&__tvgo()', contextId: ctx }); });
+      }
       function newer(host, url, on) { // on: chosen in the menu; false = never by itself either
-        if (on === false) { old[host] = 0; keepOld(); send('Network.clearBrowserCache'); name(false); send('Page.reload'); return; }
-        if (on === undefined && host in old) return; old[host] = 1; keepOld(); send('Network.clearBrowserCache'); name(true); // files kept from the visit under the old name would not fit
+        if (on === false) { old[host] = 0; keepOld(); send('Network.clearBrowserCache'); name(''); send('Page.reload'); return; }
+        if (on === undefined && host in old) return; old[host] = 1; keepOld(); send('Network.clearBrowserCache'); name(NEWER); // files kept from the visit under the old name would not fit
         send('Page.navigate', { url: /support|browser|update|upgrade|outdated/i.test(url.replace(/^https?:\/\/[^\/]+/, '')) ? url.replace(/^(https?:\/\/[^\/]+).*$/, '$1/') : url });
       }
       leave = function () { send('Page.navigate', { url: 'file:///index.html?exit=1' }); setTimeout(function () { if (n === run && state.attached) bridge('shell:0 was_kill ' + APP, { end: function () {} }); }, 2500); };
       // (Google is never asked a second time by itself: every search counts there, and Back shows the kept page)
-      function site(url) { var h = /^https?:\/\/([^\/:?#]+)/.exec(url); if (!h) return; h = h[1]; at = h; if (/^(www\.)?google\.[a-z.]{2,6}$/.test(h)) { pauses(false); if (/^[^?#]+\/search\?/.test(url)) searched(/[?&]start=[1-9]/.test(url)); } if (!old[h]) { if (named) { name(false); if (!/^(www\.)?google\./.test(h)) send('Page.reload'); } } else if (!named) { name(true); send('Page.reload'); } }
+      var prior = '', open_ = ''; // the page before this one
+      function site(url) { turned = false; if (url !== open_) { prior = open_; open_ = url; } var h = /^https?:\/\/([^\/:?#]+)/.exec(url), was = named; if (!h) return; h = h[1]; at = h; if (/^(www\.)?google\.[a-z.]{2,6}$/.test(h)) { pauses(false); if (/^[^?#]+\/search\?/.test(url)) searched(/[?&]start=[1-9]/.test(url)); } name(called(h)); var w = wants(url); if (stopper(w) && w && needed(h) || named !== was && !GOOGLE.test(h) && (named === NEWER || was === NEWER)) send('Page.reload'); }
+      // The debugger. While it is on, this engine reads every script of a page completely instead of only what runs: two to three times the
+      // work and the memory. It is needed where a script that others wait for can be neither read nor run by the page itself. So a server
+      // that is not known yet gets it (from its page's or frame's first request on), and where no such script turned up it stays off from
+      // the next page on (quiet). One that needs it later after all is found out, and its page or frame is loaded once more.
+      var scripts = { n: 0 }, forms = {}, posted = false; // the scripts of the open page and the numbers of their requests; the page was asked for with a form
+      // needs, quiet: servers that need it, servers that do not; fresh: those being found out; over: frames that have come in, and when; ran: scripts that late() has run
+      var stopping = false, haltId = null, turns = [], needs = readFile('needs.json', {}), quiet = readFile('quiet.json', {}), fresh = {}, freshT = null, over = {}, begun = 0, peeked = 0, ran = {};
+      function hostOf(u) { u = /^https?:\/\/([^\/:?#]+)/i.exec(u); return u ? u[1].toLowerCase() : ''; }
+      function needed(h) { return needs[h] > Date.now() - 2592000000; } // a month, then once more without
+      function wants(u) { var h = hostOf(u); return !!h && u.indexOf(HOME.slice(0, -10)) !== 0 && !GOOGLE.test(h) && (needed(h) || !quiet[h]); }
+      // servers whose pages and frames have been read to their end with the debugger there and without a use for it
+      function learn() {
+        freshT = null; var t = Date.now(), n = 0, k;
+        Object.keys(fresh).forEach(function (h) {
+          if (t - begun < 30000 && Object.keys(from).some(function (i) { return from[i] === h && !(t - over[places[i]] > 1000); })) return;
+          delete fresh[h]; if (!needed(h) && !quiet[h]) { quiet[h] = t; n++; }
+        });
+        if (n) { k = Object.keys(quiet); if (k.length > 500) k.sort(function (a, b) { return quiet[a] - quiet[b]; }).slice(0, k.length - 450).forEach(function (h) { delete quiet[h]; }); keepFile('quiet.json', quiet); }
+        if (Object.keys(fresh).length) arm(3000); else if (!Object.keys(from).some(function (i) { return needed(from[i]); })) stopper(false);
+      }
+      function arm(ms) { clearTimeout(freshT); freshT = setTimeout(learn, ms); }
+      // a frame that comes long after its page, such as a player after a press: the requests are not listened to any more by then
+      function peek() {
+        if (stopping || hears || Date.now() - peeked < 300) return; peeked = Date.now();
+        Object.keys(places).slice(0, 8).forEach(function (i) { send('Runtime.evaluate', { expression: '[].map.call(document.querySelectorAll("iframe"),function(f){return f.src}).join("\\n")', contextId: +i, returnByValue: true }, function (e, r) { if (!e && r.result && String(r.result.value || '').split('\n').some(wants)) stopper(true); }); });
+      }
+      function stopper(on) { // told before a page is asked for; true = it was the other way round
+        if (stopping === on) return false; stopping = on; failed = [];
+        if (!on) { if (haltId) send('Page.removeScriptToEvaluateOnLoad', { identifier: haltId }); haltId = null; send('Debugger.disable'); return true; }
+        stops = true; send('Debugger.enable'); calm(); send('Debugger.setBlackboxPatterns', { patterns: ['.'] }); send('Debugger.setPauseOnExceptions', { state: 'uncaught' });
+        send('Page.addScriptToEvaluateOnLoad', { scriptSource: HALT }, function (e, r) { haltId = e ? null : r.identifier; if (!stopping && haltId) { send('Page.removeScriptToEvaluateOnLoad', { identifier: haltId }); haltId = null; } }); return true;
+      }
+      function note_(h) { var o = {}; if (quiet[h]) { delete quiet[h]; keepFile('quiet.json', quiet); } if (!h || needed(h)) return; Object.keys(needs).filter(needed).slice(-200).forEach(function (k) { o[k] = needs[k]; }); needs = o; needs[h] = Date.now(); keepFile('needs.json', needs); }
+      // from now on with it at the server of this frame; cb where the frame cannot be loaded again: it was written by another page, or a form was sent for it
+      function need(ctx, late, cb) { // late: the frame began before the debugger was there
+        var h = from[ctx] || at, t = Date.now(); note_(h); if (stopping && !late || !h) { cb(); return; }
+        if (ran['away ' + ctx]) return; // on its way already
+        turns = turns.filter(function (x) { return t - x.t < 20000; }); if (posted || turns.filter(function (x) { return x.h === h; }).length > 1) { cb(); return; } turns.push({ t: t, h: h }); stopper(true);
+        send('Runtime.evaluate', { expression: '(function(){var w=!/^http/.test(location.protocol);try{w=w||parent!==self&&parent.location.href===location.href}catch(e){}if(!w)setTimeout(function(){location.reload()});return w})()', contextId: ctx, returnByValue: true }, function (e, r) { if (e || r.result && r.result.value !== false) { delete ran['away ' + ctx]; cb(); } }); ran['away ' + ctx] = 1;
+      }
+      // the text of a script that this engine cannot read, or '' where that was not what went wrong
+      function source(url, ctx, src, cb) {
+        function judge(t) { send('Runtime.compileScript', { expression: t, sourceURL: '', persistScript: false }, function (e, r) { cb(e || r.exceptionDetails ? t : ''); }); }
+        function held(e, r, next) { if (!e && r && !r.base64Encoded && (r.content || r.body)) judge(r.content || r.body); else next(); }
+        function page(next) { send('Page.getResourceContent', { frameId: places[ctx], url: url }, function (e, r) { held(e, r, next); }); }
+        // the engine lets go of a script that has run; asked for as a preload it comes from the store on the disk and is held
+        function again() { send('Runtime.evaluate', { expression: '(function(u){return new Promise(function(ok){var l=document.createElement("link");l.rel="preload";l.as="script";l.onload=l.onerror=function(){setTimeout(function(){l.remove()},3000);ok(1)};l.href=u;(document.head||document.documentElement).appendChild(l)})})(' + text_(url) + ')', contextId: ctx, awaitPromise: true }, function () { page(function () { if (/^http/.test(url)) note_(from[ctx] || at); cb(''); }); }); } // out of reach: with the debugger from the next visit on
+        if (src) judge(src); else if (scripts[url]) send('Network.getResponseBody', { requestId: scripts[url] }, function (e, r) { held(e, r, function () { page(again); }); }); else page(again);
+      }
       // first stop: the text of the script that has just failed
       // Chromium 56 can crash when it is stopped at errors of the page itself, so the first one switches
       // the stops off until the next page; scripts are repaired without them then (late, job)
       var stops = true, main = '';
-      function calm() { send('Debugger.setBreakpointsActive', { active: false }); } // forgotten when a site opens in a new process; players that find "debugger;" stopping show no film
-      function pauses(on) { if (on === stops) return; stops = on; send('Debugger.setPauseOnExceptions', { state: on ? 'uncaught' : 'none' }); }
+      function calm() { if (stopping) send('Debugger.setBreakpointsActive', { active: false }); } // forgotten when a site opens in a new process; players that find "debugger;" stopping show no film
+      function pauses(on) { if (!stopping || on === stops) return; stops = on; send('Debugger.setPauseOnExceptions', { state: on ? 'uncaught' : 'none' }); }
       function take(ctx, url) {
-        var f = null, i; for (i = failed.length - 1; i >= 0 && !f; i--) if (failed[i].url === url) f = failed.splice(i, 1)[0]; if (!f) { send('Debugger.resume'); return; }
+        var f = null, i; for (i = failed.length - 1; i >= 0 && !f; i--) if (failed[i].url === url) f = failed.splice(i, 1)[0]; if (!f) { send('Debugger.resume'); return; } note_(from[ctx || f.executionContextId] || at);
         send('Debugger.getScriptSource', { scriptId: f.scriptId }, function (e, r) {
           if (!e && r.scriptSource) { var k = ++jobs.n; ctx = ctx || f.executionContextId; jobs[k] = { src: r.scriptSource, url: f.url, ctx: ctx }; delete jobs[k - 8]; send('Runtime.evaluate', { expression: 'window.__tvjob=' + k, contextId: ctx }); }
           send('Debugger.resume');
@@ -331,61 +424,79 @@ function attach(n, hosts, port, tries, most, lost) {
       }
       // second stop: runs the rewritten one in its place
       function give(k) {
-        var j = jobs[k]; if (j) { work(j); if (j.code) execute(j.code, j.url, j.ctx); delete jobs[k]; } send('Debugger.resume');
+        var j = jobs[k]; if (j) { note_(from[j.ctx] || at); work(j); if (j.code) execute(j.code, j.url, j.ctx); delete jobs[k]; } send('Debugger.resume');
       }
       function execute(code, url, ctx) { send('Runtime.evaluate', { expression: 'window.__tvok=true', contextId: ctx }); send('Runtime.evaluate', { expression: wire(code) + '\n//# sourceURL=' + url, contextId: ctx }); }
       // a script that needs no stop: read, rewritten and run while the page goes on
-      function afterwards(k, url, ctx) {
+      function afterwards(k, url, ctx, stop, src) { // stop: others wait for it, so it has to run in its place
         var f = null, i; for (i = failed.length - 1; i >= 0 && !f; i--) if (failed[i].url === url) f = failed.splice(i, 1)[0];
-        function say(on) { send('Runtime.evaluate', { expression: '__tvlater(' + k + ',' + on + ')', contextId: ctx }); }
-        if (!f) { say(false); return; }
-        send('Debugger.getScriptSource', { scriptId: f.scriptId }, function (e, r) { var j = { src: !e && r.scriptSource || '', url: url }; if (j.src) work(j); if (j.code) { say(true); execute(j.code, url, ctx); } say(false); });
+        function say(on) { if (k >= 0) send('Runtime.evaluate', { expression: '__tvlater(' + k + ',' + on + ')', contextId: ctx }); }
+        function go(t) { var j = { src: t, url: url }; if (t) work(j); function run() { if (j.code) { say(true); execute(j.code, url, ctx); } say(false); } if (j.code && stop) need(ctx, stop === 2, run); else run(); }
+        if (f) send('Debugger.getScriptSource', { scriptId: f.scriptId }, function (e, r) { go(!e && r.scriptSource || ''); }); else if (ran[ctx + ' ' + url]) { ran[ctx + ' ' + url]--; say(false); } else source(url, ctx, src, go);
       }
       // scripts whose page could not stop, such as one written by a script that was being repaired: late is better than never
       function late() {
         lateT = null; var f = failed.shift(); if (!f) return;
-        send('Debugger.getScriptSource', { scriptId: f.scriptId }, function (e, r) { if (!e && r.scriptSource && !given[digest(r.scriptSource)]) { var j = { src: r.scriptSource, url: f.url }; work(j); if (j.code) execute(j.code, j.url, f.executionContextId); } late(); });
+        send('Debugger.getScriptSource', { scriptId: f.scriptId }, function (e, r) { var k = f.executionContextId + ' ' + f.url, j = { src: !e && r.scriptSource || '', url: f.url }; if (j.src) ran[k] = (ran[k] || 0) + 1; if (j.src && !given[digest(j.src)]) { work(j); if (j.code) execute(j.code, j.url, f.executionContextId); } late(); });
       }
-      var places = {}; // the open page and its frames
+      var places = {}, from = {}; // the open page and its frames, and their servers
       function report(o, ctx) {
         var ids = Object.keys(places), left = ids.length, l = [], over = false; function end() {
-          if (over) return; over = true; mail({ version: VERSION, page: bare(o.page), google: google, errors: trail, frames: l }, function (ok) { send('Runtime.evaluate', { expression: 'window.__tvnote&&__tvnote(' + ok + ')', contextId: ctx }); });
+          if (over) return; over = true; mail({ version: VERSION, debugger: stopping, page: bare(o.page), google: google, errors: trail, frames: l }, function (ok) { send('Runtime.evaluate', { expression: 'window.__tvnote&&__tvnote(' + ok + ')', contextId: ctx }); });
         }
         setTimeout(end, 3000); if (!left) end(); ids.forEach(function (i) { send('Runtime.evaluate', { expression: LOOK, contextId: +i, returnByValue: true }, function (e, r) { try { l.push(JSON.parse(r.result.value)); } catch (x) {} if (!--left) end(); }); });
       }
+      // a page or a frame is asked for: the debugger has to be there before its first script. Everything else may turn out to be a script
+      function request(t) {
+        var u = /"request":\{"url":("(?:[^"\\]|\\.)+")/.exec(t), i; if (!u) return; u = u[1].indexOf('\\') < 0 ? u[1].slice(1, -1) : JSON.parse(u[1]); if (!/^http/.test(u)) return;
+        if (t.slice(-40).indexOf('"type":"Document"') > 0) { i = /"frameId":"([^"]+)"/.exec(t); if (i) forms[i[1]] = t.indexOf('"method":"POST"') > 0; if (wants(u)) stopper(true); else if (i && i[1] === main) stopper(false); }
+        else if (!/\.(png|jpe?g|gif|webp|svg|ico|css|woff2?|ttf|m3u8|ts|m4s|mp4|json)([?#]|$)/i.test(u) && (i = /"requestId":"([^"]+)"/.exec(t))) { scripts[u] = i[1]; if (++scripts.n > 400) scripts = { n: 0 }; }
+      }
       function message(t) {
-        var k = t.slice(0, 60); if (k.indexOf('"Network.') > 0) { traffic(k, t); return; } if (k.indexOf('"Network.') > 0 || k.indexOf('"Debugger.scriptParsed"') > 0 || k.indexOf('"Debugger.resumed"') > 0 || k.indexOf('"Page.') > 0 && k.indexOf('"Page.frameNavigated') < 0 && k.indexOf('"Page.frameStartedLoading') < 0) return;
+        var k = t.slice(0, 60); if (k.indexOf('"Network.') > 0) {
+          if (k.indexOf('requestWillBeSent"') > 0) request(t);
+          traffic(k, t); return;
+        } if (k.indexOf('"Debugger.scriptParsed"') > 0 || k.indexOf('"Debugger.resumed"') > 0 || k.indexOf('"Page.') > 0 && k.indexOf('"Page.frameNavigated') < 0 && k.indexOf('"Page.frameSt') < 0 && k.indexOf('"Page.domC') < 0) return;
         var m; try { m = JSON.parse(t); } catch (e) { return; } var p = m.params, f;
-        if (m.method === 'Page.frameNavigated') { if (!p.frame.parentId) { calm(); trail = []; main = p.frame.id; moving = false; site(p.frame.url); } return; }
-        if (m.method === 'Page.frameStartedLoading') { if (p.frameId === main) { calm(); pauses(true); } return; }
+        if (m.method === 'Page.frameNavigated') { if (!p.frame.parentId) { came = true; aim = ''; tries = 0; calm(); trail = []; scripts = { n: 0 }; fresh = {}; ran = {}; clearTimeout(freshT); over = {}; begun = Date.now(); posted = !!forms[p.frame.id]; forms = {}; main = p.frame.id; moving = false; if (maybe) { maybe = false; if (/^(data:text\/html,chromewebdata|chrome-error:)/.test(p.frame.url)) { visit('http' + went.slice(5)); return; } } site(p.frame.url); } return; }
+        if (m.method === 'Page.frameStoppedLoading') { over[p.frameId] = Date.now(); if (p.frameId === main && !came) lost(); else if (stopping && !freshT) arm(1500); return; }
+        if (m.method === 'Page.domContentEventFired') { over[main] = Date.now(); if (stopping && !freshT) arm(1500); return; } // no script holds up another one after that
+        if (m.method === 'Page.frameStartedLoading') { delete over[p.frameId]; if (p.frameId === main) { came = answered = false; traffic_(true, 20000); calm(); pauses(true); } else peek(); return; }
         if (m.method === 'Inspector.targetCrashed') { stops = true; send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/home.html#crash' }); return; }
         if (m.id) { f = calls[m.id]; delete calls[m.id]; if (f) f(m.error, m.result); return; }
         if (m.method === 'Debugger.scriptFailedToParse') { if (p.url && !p.hasSourceURL) { failed.push(p); clearTimeout(lateT); lateT = setTimeout(late, 400); } }
         else if (m.method === 'Debugger.paused') { f = p.reason === 'exception' && p.data && p.data.value; f = /^tvweb-(\d) (.*)$/.exec(f || ''); if (f && f[1] === '1') { f = /^(\d+) (.*)$/.exec(f[2]); take(+f[1], f[2]); } else if (f) give(+f[2]); else { pauses(false); send('Debugger.resume'); } }
-        else if (m.method === 'Runtime.executionContextDestroyed') delete places[p.executionContextId]; else if (m.method === 'Runtime.executionContextsCleared') places = {};
-        else if (m.method === 'Runtime.exceptionThrown') { f = p.exceptionDetails || {}; noted('error ' + (f.exception && f.exception.description || f.text) + ' ' + bare(f.url) + ':' + f.lineNumber); }
+        else if (m.method === 'Runtime.executionContextDestroyed') { delete places[p.executionContextId]; delete from[p.executionContextId]; } else if (m.method === 'Runtime.executionContextsCleared') { places = {}; from = {}; }
+        else if (m.method === 'Runtime.exceptionThrown') { f = p.exceptionDetails || {}; noted('error ' + (f.exception && f.exception.description || f.text) + ' ' + bare(f.url) + ':' + f.lineNumber);
+          var c0 = f.stackTrace && f.stackTrace.callFrames[0]; if (!(c0 && c0.scriptId === f.scriptId) && /SyntaxError/.test(f.exception && f.exception.description || f.text) && scripts[f.url] && f.executionContextId) setTimeout(afterwards, stopping ? 700 : 0, -1, f.url, f.executionContextId); } // where the page did not see to it by itself
         else if (m.method === 'Runtime.consoleAPICalled') {
           if (p.type === 'error') noted('page says: ' + p.args.map(function (a) { return a.value === undefined ? a.description || a.type : a.value; }).join(' '));
-          if (p.type !== 'debug' || !p.args[0] || p.args[0].value !== '__tvweb' || early_) return; var q, c; try { q = JSON.parse(p.args[1].value); } catch (e) { return; }
-          if (q.later !== undefined) { afterwards(Math.floor(+q.later), String(q.url), p.executionContextId); return; }
-          if (q.job) { var w = jobs[+q.job]; if (w) { work(w); if (w.code) execute(w.code, w.url, w.ctx || p.executionContextId); delete jobs[+q.job]; } return; }
-          if (q.speed) { speed = ['s', 'l', 'p', 'k', 'n'].map(function (k) { return k + String(q.speed[k]).replace(/[^\d\/.]/g, '').slice(0, 9); }).join('-'); if (Date.now() - spedAt > 60000) { spedAt = Date.now(); keepFile('speed.json', { v: VERSION, s: speed }); } return; }
+          if (p.type !== 'debug' || !p.args[0] || p.args[0].value !== SIGN) return; var q, c; try { q = JSON.parse(p.args[1].value); } catch (e) { return; }
+          if (q.later !== undefined) { afterwards(Math.floor(+q.later), String(q.url), p.executionContextId, +q.stop, String(q.src || '')); return; }
+          if (q.job) { var w = jobs[+q.job]; if (w) { delete jobs[+q.job]; work(w); f = function () { execute(w.code, w.url, w.ctx || p.executionContextId); }; if (w.code && q.stop) need(p.executionContextId, q.stop === 2, f); else if (w.code) f(); } return; }
+          if (q.speed) { speed = ['s', 'l', 'c', 'p', 'k', 'n', 'd'].map(function (k) { return k + String(q.speed[k]).replace(/[^\d\/.]/g, '').slice(0, 9); }).join('-'); if (Date.now() - spedAt > 60000) { spedAt = Date.now(); keepFile('speed.json', { v: VERSION, s: speed }); } return; }
+          if (q.film) { var fm = readFile('film.json', {}); if (fm.v !== VERSION) fm = { v: VERSION }; ['m', 'w', 's', 'j', 'a', 'z', 'f', 'p'].forEach(function (k) { var y = +q.film[k]; if (y > 0 && y < 1e5) fm[k] = (fm[k] || 0) + y; }); keepFile('film.json', fm); return; }
           if (q.ui && !fine && String(q.ui.u).indexOf(HOME) === 0) { fine = true; host.good(); }
-          if (q.ui) { if (moving) return; var tt = tabs[cur]; tt.u = String(q.ui.u); tt.t = String(q.ui.t).slice(0, 200); tt.icon = String(q.ui.icon || ''); bar(p.executionContextId); return; }
+          if (q.ui) { if (moving && String(q.ui.u) !== tabs[cur].u) return; moving = false; var tt = tabs[cur]; tt.u = String(q.ui.u); tt.t = String(q.ui.t).slice(0, 200); tt.icon = String(q.ui.icon || ''); bar(p.executionContextId); homeCtx = tt.u.indexOf(HOME) === 0 ? p.executionContextId : 0; clearTimeout(fillT); if (homeCtx) fillT = setTimeout(fill, 5000); return; }
           if (q.tab) { if (tab(q.tab, q.i)) bar(p.executionContextId); return; }
           if (q.star) { star(q.star); bar(p.executionContextId); return; }
-          if (q.go) { visit(String(q.go)); return; }
-          if (q.refused) { searched(!!q.next, String(q.refused).slice(0, 5)); return; }
+          if (q.go) { visit(String(q.go), q.guess); return; }
+          if (q.step) { step(q.step < 0 ? -1 : 1, p.executionContextId); return; }
+          if (q.refused) { turned = true; searched(!!q.next, String(q.refused).slice(0, 5)); return; }
+          if (q.to) { if (freshT) arm(6000); if (wants(String(q.to))) stopper(true); return; } // a link to another server has been pressed
+          if (q.again) { Object.keys(from).forEach(function (i) { delete quiet[from[i]]; }); stopper(true); return; } // Reload in the bar: something may be wrong with the page
           if (q.exit) { leave(); return; }
+          if (q.stuck) { traffic_(true, 30000); return; }
           if (q.report) { report(q.report, p.executionContextId); return; }
+          if (q.subs) { change('subs', q.subs); return; }
           if (q.size) { var z = Math.round(+q.size); if (z >= 50 && z <= 300 && q.host === at) { settings.sizes = settings.sizes || {}; if (z === setting('size')) delete settings.sizes[at]; else settings.sizes[at] = z; keepFile('settings.json', settings); addScript(); } return; }
-          if (q.seen) { if (!tabs[cur].secret) seen(q.seen); return; }
+          if (q.seen) { if (!tabs[cur].secret) seen(q.seen, p.executionContextId); return; }
           if (q.old) { newer(String(q.old), String(q.url), q.on); return; }
-          try { c = convert(String(q.src), String(q.url), true); c = JSON.stringify(c.deps) + ',' + c.code; } catch (e) { c = 'null,' + JSON.stringify(String(e.message)); }
-          send('Runtime.evaluate', { expression: '__tvm(' + (+q.id) + ',' + wire(c) + ')\n//# sourceURL=' + String(q.url).split('\n')[0], contextId: p.executionContextId });
+          try { c = convert(String(q.src), String(q.url), true); c = text_(c.deps) + ',' + wire(c.code); } catch (e) { c = 'null,' + text_(String(e.message)); }
+          send('Runtime.evaluate', { expression: '__tvm(' + (+q.id) + ',' + c + ')\n//# sourceURL=' + String(q.url).split('\n')[0], contextId: p.executionContextId });
         } else if (m.method === 'Runtime.executionContextCreated') {
           var x = p.context; if (/^file:/.test(x.origin || '')) return; // normally there already
-          if (!x.auxData || x.auxData.isDefault !== false) places[x.id] = 1;
+          if (!x.auxData || x.auxData.isDefault !== false) { places[x.id] = x.auxData && x.auxData.frameId || 1; f = from[x.id] = hostOf(x.origin || ''); if (stopping && f) { fresh[f] = 1; if (!freshT) arm(3000); } }
           send('Runtime.evaluate', { expression: 'window.__tvctx=' + x.id + ';typeof __tvm', contextId: x.id, returnByValue: true }, function (e, r) { if (!e && r.result && r.result.value === 'undefined') send('Runtime.evaluate', { expression: whole(), contextId: x.id }); });
         }
       }
@@ -394,7 +505,7 @@ function attach(n, hosts, port, tries, most, lost) {
 }
 
 function open(q, cb) {
-  if (state.busy) { cb({ ok: true }); return; } setTimeout(fill, 9000);
+  if (state.busy) { cb({ ok: true }); return; } if (store) tiles.learn(store);
   developer(function (ok) {
     if (!ok) { cb({ error: T('Developer mode is needed: in Apps press 1 2 3 4 5, set Host PC IP to 127.0.0.1, then unplug the TV for a minute.') }); return; }
     var n = ++run, hosts = [], i = os.networkInterfaces(), k; failed = []; state.busy = true; state.attached = false; state.error = '';
@@ -418,28 +529,30 @@ function used() { if (alone) { clearTimeout(alone); alone = null; } }
 module.exports.onStart = function (handed) {
   if (server) return; openStore(); if (store) { keepOwn(); awake(); }
   if (!handed) alone = setTimeout(function () { host.skip(); tiles.publish(store || '', function () { try { tizen.application.getCurrentApplication().exit(); } catch (e) {} }); }, 15000);
-  script = lists.put(host.read('service/main.js'), readFile('ads.json', null), VERSION); // its texts are put in by words.js
+  script = lists.put(host.read('service/main.js'), readFile('ads.json', null), VERSION).replace('__SIGN__', SIGN); // its texts are put in by words.js
   var home = host.read('home.html'), tries = 0;
   server = http.createServer(function (q, r) {
     used(); var u = require('url').parse(q.url, true);
     function json(o) { r.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(o)); }
     function own(o) { r.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(o)); }
     function text(c) { r.writeHead(c ? 200 : 204, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); r.end(c || ''); }
+    if (q.headers.host !== '127.0.0.1:' + PORT) { r.writeHead(403); r.end(); return; } // a site whose name was made to lead here
     if (u.pathname === '/job') { if (jobs[u.query.id]) work(jobs[u.query.id]); text('ok'); return; }
     // style sheets that src/layout.js has converted: kept for the site that sent them, and handed to nobody else
     if (u.pathname === '/css') {
-      var from = /^https?:\/\/[^\/]+/.exec(q.headers.origin || q.headers.referer || ''), key = String(u.query.k || ''), file = store && from && /^[\d.-]{10,90}$/.test(key) && path.join(store, digest(['css', VERSION, from[0], key].join('\n'))); if (!file) { text(''); return; }
+      var from = /^https?:\/\/[^\/]+/.exec(q.headers.origin || q.headers.referer || ''), key = String(u.query.k || ''), file = store && from && /^[\d.-]{10,90}$/.test(key) && path.join(store, digest(['css', from[0], key].join('\n'))); if (!file) { text(''); return; }
       if (q.method === 'POST') { var part = [], sum = 0; q.on('data', function (x) { sum += x.length; if (sum < 2097152) part.push(x); }); q.on('end', function () { if (sum && sum < 2097152) fs.writeFile(file, Buffer.concat(part), function () {}); text(''); }); return; }
       fs.readFile(file, function (e, d) { text(e ? '' : d); }); return;
     }
     if (u.pathname === '/js' && q.method === 'POST') {
-      var b = []; q.on('data', function (x) { b.push(x); }); q.on('end', function () { var j = { src: Buffer.concat(b).toString('utf8'), url: u.query.url || '' }; work(j); if (j.code && j.url) { given[digest(j.src)] = 1; for (var i = failed.length - 1; i >= 0; i--) if (failed[i].url === j.url) { j.ctx = failed.splice(i, 1)[0].executionContextId; break; } j.ctx = +u.query.ctx || j.ctx; var k = ++jobs.n; jobs[k] = j; delete jobs[k - 8]; r.setHeader('X-Job', String(k)); r.setHeader('Access-Control-Expose-Headers', 'X-Job'); } text(j.code); }); return;
+      var b = [], all = 0; q.on('data', function (x) { all += x.length; if (all < 8388608) b.push(x); else b = []; }); q.on('end', function () { if (all >= 8388608) { text(''); return; } var j = { src: Buffer.concat(b).toString('utf8'), url: u.query.url || '' }; work(j); if (j.code && j.url) { if (++givenN > 500) { given = {}; givenN = 1; } given[digest(j.src)] = 1; for (var i = failed.length - 1; i >= 0; i--) if (failed[i].url === j.url) { j.ctx = failed.splice(i, 1)[0].executionContextId; break; } j.ctx = +u.query.ctx || j.ctx; var k = ++jobs.n; jobs[k] = j; delete jobs[k - 8]; r.setHeader('X-Job', String(k)); r.setHeader('Access-Control-Expose-Headers', 'X-Job'); } text(j.code); }); return;
     }
-    // these change something: only the start screen may ask
-    if (/^\/(exit|recent|update|history|settings|marks)$/.test(u.pathname) && q.headers.referer !== undefined && !/^http:\/\/127\.0\.0\.1:8099\//.test(q.headers.referer) || q.headers.origin && /^\/(exit|recent|update|history|settings|marks)$/.test(u.pathname)) { r.writeHead(403); r.end(); return; }
+    // Only the start screen may ask for these. How far an update is may be asked without the sign: by the page of the version before.
+    if (/^\/(exit|recent|update|history|settings|marks)$/.test(u.pathname) && q.headers['x-tvweb'] !== OWN && !(u.pathname === '/update' && u.query.progress)) { r.writeHead(403); r.end(); return; }
     if (u.pathname === '/exit') { json({ ok: true }); if (leave) leave(); if (job && job.over && job.part === 1) setTimeout(function () { try { tizen.application.getCurrentApplication().exit(); } catch (e) {} }, 4000); return; }
-    if (u.pathname === '/recent') { if (u.query.clear) recent = []; else if (u.query.remove) recent = recent.filter(function (x) { return x.u !== u.query.remove; }); if (u.query.clear || u.query.remove) { keepRecent(); home_(); } own(recent); return; }
-    if (u.pathname === '/history') { if (u.query.clear) { past = []; recent = []; keepRecent(); home_(); } else if (u.query.remove) past = past.filter(function (x) { return String(x.d) !== u.query.remove; }); if (u.query.clear || u.query.remove) keepFile('history.json', past); own(past); return; }
+    if (u.pathname === '/recent') { if (u.query.clear) recent = []; else if (u.query.remove) recent = recent.filter(function (x) { return x.u !== u.query.remove; }); if (u.query.clear || u.query.remove) { keepRecent(true); home_(); } own(recent); return; }
+    if (u.pathname === '/history') { if (u.query.clear) { past = []; recent = []; keepRecent(true); home_(); } else if (u.query.remove) { var gone = past.filter(function (x) { return String(x.d) === u.query.remove; })[0]; past = past.filter(function (x) { return x !== gone; }); if (gone && !past.some(function (x) { return x.u === gone.u; })) { recent = recent.filter(function (x) { return x.u !== gone.u; }); keepRecent(true); home_(); } } // its picture on the TV's home screen goes too
+      if (u.query.clear || u.query.remove) keepFile('history.json', past); own(past); return; }
     if (u.pathname === '/marks') {
       if (u.query.remove) marks = marks.filter(function (x) { return x.u !== u.query.remove; }); if (/^https?:/.test(u.query.add || '') && !marks.some(function (x) { return x.u === u.query.add; })) marks.push({ u: u.query.add, t: String(u.query.t || u.query.add), icon: '' });
       if (u.query.remove || u.query.add) keepFile('bookmarks.json', marks); own(marks); return;
@@ -451,15 +564,15 @@ module.exports.onStart = function (handed) {
       var a = allSettings(), k = readFile('ads.json', {}); a.version = VERSION; if (k.keys && k.v === VERSION) a.list = k.of; own(a); return;
     }
     if (u.pathname === '/update') { if (u.query.progress) { var j = { version: VERSION, attached: state.attached }; Object.keys(job || {}).forEach(function (k) { j[k] = job[k]; }); own(j); } else if (u.query.install) install(function (e, here) { if (here) r.on('finish', function () { setImmediate(next); }); own(e ? { error: e } : { ok: true, here: !!here }); }); else look(function (o, e) { own(o ? { version: o.version } : e ? { silent: true } : {}); }, !!u.query.now); return; }
-    if (u.pathname === '/state') { if (u.query.first) pages++; state.dark = setting('dark'); json(state); } else if (u.pathname === '/open') open(u.query, json);
-    else if (u.pathname === '/home.html') { early_ = false; r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(words.put(home, setting('lang')).replace('<html lang="en">', '<html lang="' + setting('lang') + '">')); } else { r.writeHead(404); r.end(); }
+    if (u.pathname === '/state') { if (u.query.first) pages++; state.dark = setting('dark'); json(state); } else if (u.pathname === '/open') { if (state.attached) json({ ok: true }); else open(u.query, json); }
+    else if (u.pathname === '/home.html') { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store' }); r.end(words.put(home, setting('lang')).replace('__OWN__', OWN).replace('<html lang="en">', '<html lang="' + setting('lang') + '">')); } else { r.writeHead(404); r.end(); }
   });
   server.on('connection', function (s) { links.push(s); s.on('close', function () { links.splice(links.indexOf(s), 1); }); });
   server.on('error', function () { if (handed && !stopped && ++tries < 50) setTimeout(function () { server.listen(PORT, '127.0.0.1'); }, 100); else server = null; }); server.listen(PORT, '127.0.0.1');
-  if (!handed) return; early_ = true; failed_ = !!handed.failed; back = handed.from + 'to' + VERSION + '-here'; tabs = handed.tabs || tabs; cur = tabs[handed.cur] ? handed.cur : 0; if (!handed.door) return;
+  if (!handed) return; failed_ = !!handed.failed; back = handed.from + 'to' + VERSION + '-here'; tabs = handed.tabs || tabs; cur = tabs[handed.cur] ? handed.cur : 0; if (!handed.door) return;
   way = { version: VERSION, way: 'here' }; since = handed.t; state.busy = true; var n = ++run; attach(n, handed.door.hosts, handed.door.port, 0);
 };
 module.exports.onStop = function () { // nothing of this version may go on when another takes its place
-  run++; stopped = true; [later, adsT, alone, tilesT].forEach(clearTimeout); if (live && live.end) live.end(); live = leave = store = null; state.attached = false;
+  run++; stopped = true; [later, adsT, alone, tilesT, fillT].forEach(clearTimeout); if (live && live.end) live.end(); live = leave = store = null; state.attached = false;
   if (server) server.close(); server = null; links.slice().forEach(function (s) { s.destroy(); });
 };
